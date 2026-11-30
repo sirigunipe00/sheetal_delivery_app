@@ -28,19 +28,27 @@ class AppColors {
   static const brandGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFD43375), Color(0xFFE0508A)],
+    colors: [Color(0xFFEC5BB0), Color(0xFFDA3A7B), Color(0xFF7E2B92)],
+    stops: [0.0, 0.55, 1.0],
   );
 
   static const headerGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFEC5BB0), Color(0xFFD93E97)],
+    colors: [Color(0xFFEC5BB0), Color(0xFFDA3A7B), Color(0xFF6B2D96)],
+    stops: [0.0, 0.58, 1.0],
   );
 
   static const pageGradient = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    stops: [0.0, 0.6, 1.0],
-    colors: [Color(0xFFFFFFFF), Color(0xFFFFF4F9), Color(0xFFFBEFF6)],
+    stops: [0.0, 0.55, 1.0],
+    colors: [Color(0xFFFFF9FC), Color(0xFFFDF0F8), Color(0xFFF3E8FA)],
+  );
+
+  static const cardAccentGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFFFFF0F7), Color(0xFFF4EAFF)],
   );
 }

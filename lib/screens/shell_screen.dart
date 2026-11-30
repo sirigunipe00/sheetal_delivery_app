@@ -5,12 +5,14 @@ import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
+import 'package:sheetal_driver_app/screens/cod/cod_wallet_screen.dart';
 import 'package:sheetal_driver_app/screens/history_screen.dart';
 import 'package:sheetal_driver_app/screens/home_screen.dart';
 import 'package:sheetal_driver_app/screens/order_detail_screen.dart';
 import 'package:sheetal_driver_app/screens/profile_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 
 class ShellScreen extends StatefulWidget {
   const ShellScreen({super.key});
@@ -62,7 +64,12 @@ class _ShellScreenState extends State<ShellScreen> {
   @override
   Widget build(BuildContext context) {
     final session = DriverScope.of(context);
-    final pages = const [HomeScreen(), HistoryScreen(), ProfileScreen()];
+    final pages = const [
+      HomeScreen(),
+      CodWalletScreen(embedded: true),
+      HistoryScreen(),
+      ProfileScreen(),
+    ];
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Stack(
@@ -77,6 +84,11 @@ class _ShellScreenState extends State<ShellScreen> {
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home),
                   label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.account_balance_wallet_outlined),
+                  selectedIcon: Icon(Icons.account_balance_wallet),
+                  label: 'Wallet',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.receipt_long_outlined),
@@ -273,14 +285,7 @@ class IncomingRequestOverlay extends StatelessWidget {
                                 minimumSize: const Size.fromHeight(54),
                               ),
                               child: session.acting
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
+                                  ? const DeliveryLoader.compact(size: 18)
                                   : const Text(
                                       'ACCEPT',
                                       style: TextStyle(fontWeight: FontWeight.w800),

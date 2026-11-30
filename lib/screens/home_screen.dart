@@ -5,6 +5,7 @@ import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/screens/order_detail_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -67,6 +68,13 @@ class HomeScreen extends StatelessWidget {
                   _Stat(label: 'Today', value: '${session.deliveriesToday}'),
                   const SizedBox(width: 10),
                   _Stat(label: 'Earned', value: rupees(session.earningsToday)),
+                  const SizedBox(width: 10),
+                  _Stat(
+                    label: 'Cash in hand',
+                    value: paiseToRupees(
+                      session.codWallet.balance.cashOutstandingPaise,
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -140,11 +148,7 @@ class _OnlineToggle extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (busy)
-              const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-              )
+              const DeliveryLoader.compact(size: 18)
             else
               Icon(online ? Icons.bolt : Icons.power_settings_new, color: Colors.white, size: 18),
             const SizedBox(width: 6),

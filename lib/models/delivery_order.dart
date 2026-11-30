@@ -46,6 +46,10 @@ class DeliveryOrder {
     this.driverId,
     this.latitude,
     this.longitude,
+    this.codPaymentMethod,
+    this.codCollectedAt,
+    this.codCollectedBy,
+    this.razorpayPaymentId,
   });
 
   final String id;
@@ -66,6 +70,10 @@ class DeliveryOrder {
   final String? driverId;
   final double? latitude;
   final double? longitude;
+  final String? codPaymentMethod;
+  final DateTime? codCollectedAt;
+  final String? codCollectedBy;
+  final String? razorpayPaymentId;
 
   /// How long a placed order stays visible as a new offer for partners.
   static const offerMaxAge = Duration(minutes: 60);
@@ -81,7 +89,24 @@ class DeliveryOrder {
 
   bool get isCod => paymentMethod.toLowerCase().contains('cod');
 
-  String get paymentLabel => isCod ? 'Cash on delivery' : 'Paid online';
+  bool get isPaid => paymentStatus.toLowerCase() == 'paid';
+
+  bool get isPaidViaQr =>
+      isPaid && (codPaymentMethod?.toLowerCase() == 'upi_qr');
+
+  bool get isPaidViaCash =>
+      isPaid && (codPaymentMethod?.toLowerCase() == 'cash');
+
+  bool get needsCodCollection =>
+      isCod && !isPaid && status != 'cancelled' && status != 'delivered';
+
+  String get paymentLabel {
+    if (!isCod) return 'Paid online';
+    if (isPaidViaQr) return 'Paid via UPI QR';
+    if (isPaidViaCash) return 'Cash collected';
+    if (isPaid) return 'COD paid';
+    return 'Cash on delivery';
+  }
 
   String get statusLabel {
     switch (status) {
@@ -118,6 +143,14 @@ class DeliveryOrder {
       created = DateTime.now();
     }
 
+    DateTime? collectedAt;
+    final rawCollected = map['cod_collected_at'];
+    if (rawCollected != null) {
+      try {
+        collectedAt = DateTime.parse(rawCollected.toString()).toLocal();
+      } catch (_) {}
+    }
+
     final id = map['id']?.toString() ?? '';
     final number = map['order_number']?.toString() ??
         (id.length > 6 ? 'SHT${id.substring(0, 6).toUpperCase()}' : 'SHT');
@@ -142,11 +175,20 @@ class DeliveryOrder {
       driverId: (driver == null || driver.isEmpty) ? null : driver,
       latitude: _asDouble(map['delivery_lat'] ?? map['latitude']),
       longitude: _asDouble(map['delivery_lng'] ?? map['longitude']),
+      codPaymentMethod: map['cod_payment_method']?.toString(),
+      codCollectedAt: collectedAt,
+      codCollectedBy: map['cod_collected_by']?.toString(),
+      razorpayPaymentId: map['razorpay_payment_id']?.toString(),
     );
   }
 
   DeliveryOrder copyWith({
     String? status,
+    String? paymentStatus,
+    String? codPaymentMethod,
+    DateTime? codCollectedAt,
+    String? codCollectedBy,
+    String? razorpayPaymentId,
     String? driverId,
     bool clearDriver = false,
     double? latitude,
@@ -158,7 +200,7 @@ class DeliveryOrder {
       orderNumber: orderNumber,
       status: status ?? this.status,
       paymentMethod: paymentMethod,
-      paymentStatus: paymentStatus,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
       subtotal: subtotal,
       deliveryFee: deliveryFee,
       handlingFee: handlingFee,
@@ -172,6 +214,10 @@ class DeliveryOrder {
       driverId: clearDriver ? null : (driverId ?? this.driverId),
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
+      codPaymentMethod: codPaymentMethod ?? this.codPaymentMethod,
+      codCollectedAt: codCollectedAt ?? this.codCollectedAt,
+      codCollectedBy: codCollectedBy ?? this.codCollectedBy,
+      razorpayPaymentId: razorpayPaymentId ?? this.razorpayPaymentId,
     );
   }
 

@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/app_theme.dart';
 import 'package:sheetal_driver_app/screens/auth_screen.dart';
 import 'package:sheetal_driver_app/screens/shell_screen.dart';
+import 'package:sheetal_driver_app/screens/splash_screen.dart';
 import 'package:sheetal_driver_app/screens/verification_status_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 
 class SheetalDriverApp extends StatelessWidget {
   const SheetalDriverApp({super.key, required this.session});
@@ -21,62 +24,67 @@ class SheetalDriverApp extends StatelessWidget {
         title: 'Sheetal DeliveryPartner',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
+        builder: (context, child) => DecoratedBox(
+          decoration: const BoxDecoration(gradient: AppColors.pageGradient),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: const RootScreen(),
       ),
     );
   }
 }
 
-class RootScreen extends StatelessWidget {
+class RootScreen extends StatefulWidget {
   const RootScreen({super.key});
+
+  @override
+  State<RootScreen> createState() => _RootScreenState();
+}
+
+class _RootScreenState extends State<RootScreen> {
+  static const _minSplashDuration = Duration(milliseconds: 1800);
+
+  bool _minSplashElapsed = false;
+  Timer? _splashTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _splashTimer = Timer(_minSplashDuration, () {
+      if (!mounted) return;
+      setState(() => _minSplashElapsed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _splashTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final session = DriverScope.of(context);
-    if (session.booting) return const SplashScreen();
-    if (session.userId == null) return const AuthScreen();
-    if (session.profile == null) return const SetupScreen();
-    // Block home until admin approves the partner.
-    if (!session.profile!.isApproved) {
-      return const VerificationStatusScreen();
+
+    final Widget screen;
+    if (session.booting || !_minSplashElapsed) {
+      screen = const SplashScreen(key: ValueKey('splash'));
+    } else if (session.userId == null) {
+      screen = const AuthScreen(key: ValueKey('auth'));
+    } else if (session.profile == null) {
+      screen = const SetupScreen(key: ValueKey('setup'));
+    } else if (!session.profile!.isApproved) {
+      // Block home until admin approves the partner.
+      screen = const VerificationStatusScreen(key: ValueKey('verification'));
+    } else {
+      screen = const ShellScreen(key: ValueKey('shell'));
     }
-    return const ShellScreen();
-  }
-}
 
-class SplashScreen extends StatelessWidget {
-  const SplashScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
-      child: Scaffold(
-        body: Container(
-          width: double.infinity,
-          decoration: const BoxDecoration(gradient: AppColors.headerGradient),
-          child: const Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.two_wheeler, color: Colors.white, size: 64),
-                SizedBox(height: 16),
-                Text(
-                  'Sheetal Delivery Partner',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    fontFamily: 'DM Sans',
-                  ),
-                ),
-                SizedBox(height: 20),
-                CircularProgressIndicator(color: Colors.white),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      child: screen,
     );
   }
 }
@@ -106,7 +114,11 @@ class SetupScreen extends StatelessWidget {
               Text(
                 session.error ??
                     'Run supabase/create_delivery_schema.sql in the Supabase SQL editor, then retry.',
-                style: const TextStyle(color: AppColors.muted, height: 1.4, fontSize: 16),
+                style: const TextStyle(
+                  color: AppColors.muted,
+                  height: 1.4,
+                  fontSize: 16,
+                ),
               ),
               const Spacer(),
               FilledButton(
@@ -116,17 +128,15 @@ class SetupScreen extends StatelessWidget {
                   minimumSize: const Size.fromHeight(52),
                 ),
                 child: session.busy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
+                    ? const DeliveryLoader.compact()
                     : const Text('Retry'),
               ),
               const SizedBox(height: 12),
               OutlinedButton(
                 onPressed: session.logout,
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                ),
                 child: const Text('Log out'),
               ),
             ],

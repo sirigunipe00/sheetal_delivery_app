@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/screens/register_wizard_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 
 /// Shown when partner is pending review / rejected / incomplete.
 class VerificationStatusScreen extends StatelessWidget {
@@ -89,11 +90,7 @@ class VerificationStatusScreen extends StatelessWidget {
                     minimumSize: const Size.fromHeight(52),
                   ),
                   child: session.busy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
+                      ? const DeliveryLoader.compact()
                       : const Text('Refresh status'),
                 ),
               ],

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sheetal_driver_app/core/format.dart';
+import 'package:sheetal_driver_app/models/cod_payment.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
@@ -37,11 +38,14 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   DeliveryStore? incomingStore;
   /// After accept (esp. from notification), Shell opens in-app order details.
   bool pendingOpenActiveDelivery = false;
+  CodWalletSummary codWallet = CodWalletSummary.empty;
+  bool codBusy = false;
 
   final List<DeliveryOrder> _queue = [];
   final Set<String> _notified = {};
   final Set<String> _rejectedIds = {};
   RealtimeChannel? _channel;
+  RealtimeChannel? _codChannel;
   StreamSubscription<Position>? _positionSub;
   bool _listening = false;
 
@@ -239,6 +243,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     incoming = null;
     incomingStore = null;
     store = null;
+    codWallet = CodWalletSummary.empty;
     _queue.clear();
     error = null;
     unawaited(OfferAlertService.instance.stopForegroundRing());
@@ -459,6 +464,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     final current = profile;
     if (current == null) return 'Sign in again.';
     final next = order.status == 'preparing' ? 'out_for_delivery' : 'delivered';
+    if (next == 'delivered' && order.isCod && !order.isPaid) {
+      return 'Collect and verify COD payment (UPI QR or Cash) before marking delivered.';
+    }
     acting = true;
     notifyListeners();
     try {
@@ -470,6 +478,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       if (next == 'delivered') {
         active = null;
         history = [order.copyWith(status: 'delivered'), ...history];
+        unawaited(refreshCodWallet());
       } else {
         active = order.copyWith(status: next);
         // Seed customer map as soon as partner starts the trip.
@@ -484,6 +493,115 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       notifyListeners();
     }
   }
+
+  Future<void> refreshCodWallet() async {
+    final id = profile?.id;
+    if (id == null) return;
+    codWallet = await _repo.fetchCodWalletSummary(id);
+    notifyListeners();
+  }
+
+  Future<CodQrCreateResult> createOrReuseCodQr(
+    String orderId, {
+    bool forceRegenerate = false,
+  }) async {
+    codBusy = true;
+    notifyListeners();
+    try {
+      final result = await _repo.createCodQr(
+        orderId: orderId,
+        forceRegenerate: forceRegenerate,
+      );
+      if (result.alreadyPaid) {
+        await refreshActiveOrderState(orderId);
+      }
+      return result;
+    } finally {
+      codBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<CodQrVerifyResult> verifyCodQrPayment(
+    String orderId, {
+    String? razorpayQrId,
+  }) async {
+    final result = await _repo.verifyCodQrPayment(
+      orderId: orderId,
+      razorpayQrId: razorpayQrId,
+    );
+    if (result.paid) {
+      await refreshActiveOrderState(orderId);
+    }
+    return result;
+  }
+
+  Future<CodCollectionRecord> recordCashCollection({
+    required String orderId,
+    required String idempotencyKey,
+    String? notes,
+  }) async {
+    codBusy = true;
+    notifyListeners();
+    try {
+      final record = await _repo.recordCodCashCollection(
+        orderId: orderId,
+        idempotencyKey: idempotencyKey,
+        notes: notes,
+      );
+      await refreshActiveOrderState(orderId);
+      return record;
+    } finally {
+      codBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<CashSettlementRequest> submitCashSettlement({
+    required int amountPaise,
+    required String handoverMode,
+    required String idempotencyKey,
+    String? referenceNote,
+    String? driverNote,
+  }) async {
+    codBusy = true;
+    notifyListeners();
+    try {
+      final req = await _repo.submitCashSettlement(
+        amountPaise: amountPaise,
+        handoverMode: handoverMode,
+        idempotencyKey: idempotencyKey,
+        referenceNote: referenceNote,
+        driverNote: driverNote,
+      );
+      await refreshCodWallet();
+      return req;
+    } finally {
+      codBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<DeliveryOrder?> refreshActiveOrderState(String orderId) async {
+    final fresh = await _repo.fetchOrder(orderId);
+    if (fresh != null) {
+      if (active?.id == orderId) {
+        active = fresh;
+      }
+      final idx = history.indexWhere((o) => o.id == orderId);
+      if (idx != -1) {
+        history = [...history]..[idx] = fresh;
+      }
+    }
+    await refreshCodWallet();
+    return fresh;
+  }
+
+  Future<CodQrSession?> fetchOrderLatestQr(String orderId) =>
+      _repo.fetchOrderLatestQr(orderId);
+
+  Future<CodCollectionRecord?> fetchOrderCollection(String orderId) =>
+      _repo.fetchOrderCollection(orderId);
 
   Future<String?> release(DeliveryOrder order) async {
     final current = profile;
@@ -570,6 +688,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     _rejectedIds.addAll(rejected);
     final activeRows = await _repo.fetchActive(id);
     final past = await _repo.fetchHistory(id);
+    codWallet = await _repo.fetchCodWalletSummary(id);
     available = [
       for (final order in placed)
         if (order.isFreshOffer && !_rejectedIds.contains(order.id)) order,
@@ -577,16 +696,69 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     active = activeRows.isEmpty ? null : activeRows.first;
     history = past;
     _dropStaleIncoming();
+    await _ensureCodChannel(id);
   }
 
   Future<void> _refreshActive() async {
     final id = profile?.id;
     if (id == null) return;
     final activeRows = await _repo.fetchActive(id);
+    final past = await _repo.fetchHistory(id);
+    codWallet = await _repo.fetchCodWalletSummary(id);
     active = activeRows.isEmpty ? null : activeRows.first;
+    history = past;
     if (active != null) {
       store ??= await _repo.fetchStore();
     }
+    await _ensureCodChannel(id);
+  }
+
+  Future<void> _ensureCodChannel(String driverId) async {
+    if (_codChannel != null) return;
+    final ch = _db.channel('partner-cod-$driverId');
+    ch
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'driver_cod_balances',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'driver_id',
+            value: driverId,
+          ),
+          callback: (_) => unawaited(refreshCodWallet()),
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'cash_settlement_requests',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'driver_id',
+            value: driverId,
+          ),
+          callback: (_) => unawaited(refreshCodWallet()),
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'cod_collections',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'driver_id',
+            value: driverId,
+          ),
+          callback: (payload) {
+            final orderId = payload.newRecord['order_id']?.toString();
+            if (orderId != null && orderId.isNotEmpty) {
+              unawaited(refreshActiveOrderState(orderId));
+            } else {
+              unawaited(refreshCodWallet());
+            }
+          },
+        )
+        .subscribe();
+    _codChannel = ch;
   }
 
   void _dropStaleIncoming() {
@@ -772,6 +944,11 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _stopLive() async {
     await _stopChannel();
+    final codCh = _codChannel;
+    _codChannel = null;
+    if (codCh != null) {
+      await _db.removeChannel(codCh);
+    }
     await _positionSub?.cancel();
     _positionSub = null;
   }

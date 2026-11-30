@@ -32,7 +32,7 @@ class AppTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor: AppColors.page,
+      scaffoldBackgroundColor: Colors.transparent,
       fontFamily: _font,
       splashFactory: InkRipple.splashFactory,
       dividerColor: AppColors.line,

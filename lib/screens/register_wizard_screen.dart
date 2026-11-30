@@ -7,6 +7,8 @@ import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
+import 'package:sheetal_driver_app/widgets/gradient_app_bar.dart';
 import 'package:sheetal_driver_app/widgets/upper_case_formatter.dart';
 
 class RegisterWizardScreen extends StatefulWidget {
@@ -246,7 +248,7 @@ class _RegisterWizardScreenState extends State<RegisterWizardScreen> {
   Widget build(BuildContext context) {
     final session = DriverScope.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: GradientAppBar(
         title: Text('Register · Step ${_step + 1}/3'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
@@ -340,14 +342,7 @@ class _RegisterWizardScreenState extends State<RegisterWizardScreen> {
                   minimumSize: const Size.fromHeight(52),
                 ),
                 child: session.busy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
+                    ? const DeliveryLoader.compact()
                     : Text(_step == 2 ? 'Submit for admin review' : 'Continue'),
               ),
             ),

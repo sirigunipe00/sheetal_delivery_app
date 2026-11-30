@@ -4,8 +4,11 @@ import 'package:sheetal_driver_app/core/external_links.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
+import 'package:sheetal_driver_app/screens/cod/order_payment_collection_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 import 'package:sheetal_driver_app/widgets/delivery_map.dart';
+import 'package:sheetal_driver_app/widgets/gradient_app_bar.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   const OrderDetailScreen({super.key, required this.order});
@@ -79,12 +82,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final store = session.store ?? session.incomingStore ?? DeliveryStore.fallback;
     final mine = order.driverId != null && order.driverId == session.profile?.id;
     final pickupPhase = _isPickupPhase(order);
+    final needsCollection = mine && order.status == 'out_for_delivery' && order.needsCodCollection;
     final bottomLabel = !mine && order.isAvailable
         ? 'Accept order'
         : order.status == 'preparing'
             ? 'Reached store · Order picked up'
             : order.status == 'out_for_delivery'
-                ? 'Mark delivered'
+                ? (needsCollection
+                    ? 'Collect Payment · ${rupees(order.total)}'
+                    : 'Mark delivered')
                 : null;
 
     final mapAddress = pickupPhase && mine
@@ -94,8 +100,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final mapLng = pickupPhase && mine ? store.longitude : order.longitude;
 
     return Scaffold(
-      backgroundColor: AppColors.page,
-      appBar: AppBar(
+      appBar: GradientAppBar(
         title: Text('#${order.orderNumber}'),
       ),
       body: ListView(
@@ -298,16 +303,31 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 _BillRow(label: 'Handling', value: rupees(order.handlingFee)),
                 const Divider(),
                 _BillRow(
-                  label: order.isCod ? 'Collect from customer' : 'Paid online',
+                  label: order.isCod
+                      ? (order.isPaid ? 'COD Collected' : 'Collect from customer')
+                      : 'Paid online',
                   value: rupees(order.total),
                   strong: true,
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
-                    order.paymentLabel,
-                    style: const TextStyle(color: AppColors.muted),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: order.isPaid
+                          ? AppColors.online.withValues(alpha: 0.12)
+                          : const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      order.paymentLabel,
+                      style: TextStyle(
+                        color: order.isPaid ? AppColors.online : AppColors.warning,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -344,6 +364,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             });
                             return;
                           }
+                          if (needsCollection) {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    OrderPaymentCollectionScreen(order: order),
+                              ),
+                            );
+                            return;
+                          }
                           _run(
                             () => session.advance(order),
                             popOnSuccess: order.status == 'out_for_delivery',
@@ -351,20 +380,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         },
                   style: FilledButton.styleFrom(
                     backgroundColor:
-                        order.isAvailable || order.status == 'preparing'
+                        order.isAvailable || order.status == 'preparing' || needsCollection
                             ? AppColors.online
                             : AppColors.primary,
                     minimumSize: const Size.fromHeight(54),
                   ),
                   child: session.acting
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      ? const DeliveryLoader.compact()
                       : Text(
                           bottomLabel,
                           style: const TextStyle(fontWeight: FontWeight.w800),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sheetal_driver_app/app.dart';
@@ -11,6 +13,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final session = DriverSession();
+
+  // Render the branded splash screen immediately while services boot.
+  runApp(SheetalDriverApp(session: session));
+  unawaited(_bootstrap(session));
+}
+
+Future<void> _bootstrap(DriverSession session) async {
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
@@ -32,11 +41,9 @@ Future<void> main() async {
     );
   } catch (error) {
     session.failBoot(error);
-    runApp(SheetalDriverApp(session: session));
     return;
   }
 
   PushService.instance.attach(session);
   await session.restore();
-  runApp(SheetalDriverApp(session: session));
 }

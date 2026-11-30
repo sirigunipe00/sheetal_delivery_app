@@ -1,5 +1,14 @@
 String rupees(num value) => '₹${value.round()}';
 
+String paiseToRupees(int paise) {
+  final sign = paise < 0 ? '-' : '';
+  final absPaise = paise.abs();
+  if (absPaise % 100 == 0) {
+    return '$sign₹${absPaise ~/ 100}';
+  }
+  return '$sign₹${(absPaise / 100).toStringAsFixed(2)}';
+}
+
 String greetingForNow() {
   final hour = DateTime.now().hour;
   if (hour < 12) return 'Good morning';
@@ -48,7 +57,16 @@ String explainError(Object error) {
   if (lower.contains('pgrst205') ||
       (lower.contains('drivers') && lower.contains('schema cache')) ||
       lower.contains('could not find the table')) {
+    if (lower.contains('cod_') ||
+        lower.contains('cash_settlement') ||
+        lower.contains('driver_cod_balances') ||
+        lower.contains('driver_financial_ledger')) {
+      return 'COD payment database tables are missing. Run supabase/cod_payment_system.sql in the Supabase SQL editor.';
+    }
     return 'Delivery setup is missing. In Supabase, open the SQL editor and run supabase/create_delivery_schema.sql, then try again.';
+  }
+  if (lower.contains('cod payment must be collected')) {
+    return 'Collect and verify COD payment (UPI QR or Cash) before marking this order delivered.';
   }
   if (lower.contains('driver_id') ||
       lower.contains('delivery_lat') ||

@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 
 class DeliveryMap extends StatefulWidget {
   const DeliveryMap({
@@ -92,7 +93,7 @@ class _DeliveryMapState extends State<DeliveryMap> {
     if (_loading) {
       return const SizedBox(
         height: 220,
-        child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
+        child: Center(child: DeliveryLoader(label: 'Finding route...')),
       );
     }
     final drop = _drop;
