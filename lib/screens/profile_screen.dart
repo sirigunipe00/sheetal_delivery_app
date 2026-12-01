@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/format.dart';
-import 'package:sheetal_driver_app/screens/cod/cod_wallet_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
+import 'package:sheetal_driver_app/state/driver_session.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -50,7 +50,6 @@ class ProfileScreen extends StatelessWidget {
     final initial = name.trim().isEmpty ? 'P' : name.trim()[0].toUpperCase();
     final isApproved = profile?.isApproved == true;
     final isOnline = session.isOnline;
-    final balance = session.codWallet.balance;
     final vehicleLabel = [
       (profile?.vehicleType ?? 'bike').toUpperCase(),
       if ((profile?.vehicleNumber ?? '').trim().isNotEmpty)
@@ -67,29 +66,21 @@ class ProfileScreen extends StatelessWidget {
             verificationLabel: profile?.verificationLabel ?? 'Partner',
             isApproved: isApproved,
             isOnline: isOnline,
-            deliveriesCount: session.history.length,
+            deliveriesToday: session.deliveriesToday,
             todayEarned: rupees(session.earningsToday),
-            cashInHand: paiseToRupees(balance.cashOutstandingPaise),
           ),
         ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
           sliver: SliverList.list(
             children: [
-              // Highlighted COD Wallet card
-              _WalletActionCard(
-                cashOutstanding: paiseToRupees(balance.cashOutstandingPaise),
-                pendingSettlement:
-                    paiseToRupees(balance.pendingSettlementPaise),
-                hasPending: balance.pendingSettlementPaise > 0,
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const CodWalletScreen(embedded: false),
-                    ),
-                  );
-                },
+              // Rate Card
+              const _SectionHeader(
+                icon: Icons.verified_outlined,
+                title: 'Rate Card',
               ),
+              const SizedBox(height: 8),
+              const _RateCardSection(),
               const SizedBox(height: 18),
 
               // Contact & Personal Details
@@ -208,9 +199,8 @@ class _ProfileHeroHeader extends StatelessWidget {
     required this.verificationLabel,
     required this.isApproved,
     required this.isOnline,
-    required this.deliveriesCount,
+    required this.deliveriesToday,
     required this.todayEarned,
-    required this.cashInHand,
   });
 
   final String name;
@@ -219,9 +209,8 @@ class _ProfileHeroHeader extends StatelessWidget {
   final String verificationLabel;
   final bool isApproved;
   final bool isOnline;
-  final int deliveriesCount;
+  final int deliveriesToday;
   final String todayEarned;
-  final String cashInHand;
 
   @override
   Widget build(BuildContext context) {
@@ -358,18 +347,13 @@ class _ProfileHeroHeader extends StatelessWidget {
                 Row(
                   children: [
                     _HeroStat(
-                      label: 'Deliveries',
-                      value: '$deliveriesCount',
+                      label: 'Today',
+                      value: '$deliveriesToday',
                     ),
                     const SizedBox(width: 10),
                     _HeroStat(
                       label: 'Earned Today',
                       value: todayEarned,
-                    ),
-                    const SizedBox(width: 10),
-                    _HeroStat(
-                      label: 'Cash in Hand',
-                      value: cashInHand,
                     ),
                   ],
                 ),
@@ -462,97 +446,6 @@ class _HeroStat extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _WalletActionCard extends StatelessWidget {
-  const _WalletActionCard({
-    required this.cashOutstanding,
-    required this.pendingSettlement,
-    required this.hasPending,
-    required this.onTap,
-  });
-
-  final String cashOutstanding;
-  final String pendingSettlement;
-  final bool hasPending;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: AppColors.cardAccentGradient,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.borderPink),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    gradient: AppColors.brandGradient,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: const Icon(
-                    Icons.account_balance_wallet_rounded,
-                    color: Colors.white,
-                    size: 24,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'COD Wallet & Settlements',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15.5,
-                          color: AppColors.plum,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        hasPending
-                            ? 'Cash in hand: $cashOutstanding · Pending: $pendingSettlement'
-                            : 'Cash in hand: $cashOutstanding',
-                        style: const TextStyle(
-                          color: AppColors.muted,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  color: AppColors.primary,
-                ),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -711,6 +604,81 @@ class _MiniTag extends StatelessWidget {
           fontWeight: FontWeight.w800,
         ),
       ),
+    );
+  }
+}
+
+class _RateCardSection extends StatelessWidget {
+  const _RateCardSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.line),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.purple.withValues(alpha: 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'You earn ₹${DriverSession.ratePerKm} for every 1 km of delivery distance.',
+            style: TextStyle(
+              fontSize: 13.5,
+              color: AppColors.muted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          SizedBox(height: 12),
+          _RateRow(label: 'Per 1 km payout', value: '₹10 / km'),
+          Divider(height: 18, color: AppColors.line),
+          _RateRow(label: 'Example · 2 km order', value: '₹20'),
+          SizedBox(height: 8),
+          _RateRow(label: 'Example · 5 km order', value: '₹50'),
+        ],
+      ),
+    );
+  }
+}
+
+class _RateRow extends StatelessWidget {
+  const _RateRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AppColors.plum,
+            ),
+          ),
+        ),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF16A34A),
+          ),
+        ),
+      ],
     );
   }
 }

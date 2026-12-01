@@ -69,13 +69,18 @@ Deno.serve(async (req) => {
     const { data: order, error: orderErr } = await admin
       .from("orders")
       .select(
-        "id, order_number, status, driver_id, total, customer_name, customer_phone, delivery_address, delivery_lat, delivery_lng, payment_method",
+        "id, order_number, status, store_status, driver_id, total, customer_name, customer_phone, delivery_address, delivery_lat, delivery_lng, payment_method",
       )
       .eq("id", orderId)
       .maybeSingle();
 
     if (orderErr) return json({ error: orderErr.message }, 500);
     if (!order) return json({ error: "order not found" }, 404);
+
+    // Partners hear about an order only after the store has accepted it.
+    if (String(order.store_status ?? "pending").toLowerCase() !== "accepted") {
+      return json({ skipped: true, reason: "store has not accepted yet" });
+    }
 
     // Already accepted — do not spam remaining partners.
     if (order.driver_id || order.status !== "placed") {

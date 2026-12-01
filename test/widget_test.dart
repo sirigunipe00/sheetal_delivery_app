@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
+import 'package:sheetal_driver_app/models/delivery_store.dart';
+import 'package:sheetal_driver_app/state/driver_session.dart';
 
 void main() {
   test('reads a customer order from the shared Supabase shape', () {
@@ -8,7 +11,9 @@ void main() {
       'id': 'abc',
       'order_number': 'SHT100001',
       'status': 'placed',
-      'payment_method': 'cod',
+      'store_status': 'accepted',
+      'payment_method': 'online',
+      'payment_status': 'paid',
       'total': 240,
       'subtotal': 200,
       'delivery_fee': 30,
@@ -58,6 +63,80 @@ void main() {
 
     expect(order.isAvailable, isFalse);
     expect(order.items.single.name, 'Kulfi');
-    expect(order.statusLabel, 'Accepted');
+    expect(order.isPacked, isFalse);
+    expect(order.statusLabel, 'Store is packing');
+  });
+
+  test('unlocks pickup once the store marks the order packed', () {
+    final order = DeliveryOrder.fromMap({
+      'id': 'ghi',
+      'status': 'preparing',
+      'driver_id': 'partner-1',
+      'store_status': 'accepted',
+      'store_packed_at': '2026-11-30T11:20:00+00:00',
+    });
+
+    expect(order.isPacked, isTrue);
+    expect(order.statusLabel, 'Packed · ready for pickup');
+  });
+
+  test('computes ₹10 per km earnings and store zone status', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final session = DriverSession();
+    session.assignedStore = const DeliveryStore(
+      name: 'Sheetal Mart · Labbipet',
+      phone: '9000000000',
+      address: 'Tikkle Road, Labbipet, Vijayawada',
+      latitude: 16.5062,
+      longitude: 80.6480,
+    );
+
+    // Driver 5 km away -> outside store zone
+    session.position = Position(
+      latitude: 16.5511,
+      longitude: 80.6480,
+      timestamp: DateTime.now(),
+      accuracy: 5,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+    expect(session.isInStoreZone, isFalse);
+
+    // Driver at store -> inside store zone
+    session.position = Position(
+      latitude: 16.5065,
+      longitude: 80.6482,
+      timestamp: DateTime.now(),
+      accuracy: 5,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+    expect(session.isInStoreZone, isTrue);
+
+    // Order ~5 km from store -> ₹50 earned at ₹10/km
+    final order = DeliveryOrder.fromMap({
+      'id': 'ord-5km',
+      'order_number': 'SHT008128',
+      'status': 'delivered',
+      'delivery_lat': 16.5511,
+      'delivery_lng': 80.6480,
+      'created_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+    });
+    expect(session.earningForOrder(order), 50);
+
+    session.history = [order];
+    expect(session.deliveriesToday, 1);
+    expect(session.earningsToday, 50);
+
+    session.dispose();
   });
 }

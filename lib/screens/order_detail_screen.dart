@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/external_links.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
-import 'package:sheetal_driver_app/screens/cod/order_payment_collection_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 import 'package:sheetal_driver_app/widgets/delivery_map.dart';
@@ -21,11 +22,25 @@ class OrderDetailScreen extends StatefulWidget {
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   DeliveryOrder? _hydrated;
+  Timer? _packingPoll;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _hydrate());
+    _packingPoll = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!mounted) return;
+      final order = _live();
+      if (order.status == 'preparing' && !order.isPacked) {
+        DriverScope.of(context).refresh();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _packingPoll?.cancel();
+    super.dispose();
   }
 
   Future<void> _hydrate() async {
@@ -82,16 +97,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final store = session.store ?? session.incomingStore ?? DeliveryStore.fallback;
     final mine = order.driverId != null && order.driverId == session.profile?.id;
     final pickupPhase = _isPickupPhase(order);
-    final needsCollection = mine && order.status == 'out_for_delivery' && order.needsCodCollection;
+    final waitingForPacking = mine && order.status == 'preparing' && !order.isPacked;
     final bottomLabel = !mine && order.isAvailable
         ? 'Accept order'
-        : order.status == 'preparing'
-            ? 'Reached store · Order picked up'
-            : order.status == 'out_for_delivery'
-                ? (needsCollection
-                    ? 'Collect Payment · ${rupees(order.total)}'
-                    : 'Mark delivered')
-                : null;
+        : waitingForPacking
+            ? 'Waiting for store to pack…'
+            : order.status == 'preparing'
+                ? 'Order picked up'
+                : order.status == 'out_for_delivery'
+                    ? 'Mark delivered'
+                    : null;
 
     final mapAddress = pickupPhase && mine
         ? store.address
@@ -108,12 +123,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         children: [
           if (mine) ...[
             _NextStepBanner(
-              title: pickupPhase
-                  ? 'Step 1 · Go to store & pick up'
-                  : 'Step 2 · Deliver to customer',
-              body: pickupPhase
-                  ? 'Review order details below, then tap Navigate to open maps to the store.'
-                  : 'Order is with you. Navigate to the customer and complete delivery.',
+              title: !pickupPhase
+                  ? 'Step 2 · Deliver to customer'
+                  : waitingForPacking
+                      ? 'Step 1 · Store is packing your order'
+                      : 'Step 1 · Packed · Pick up from store',
+              body: !pickupPhase
+                  ? 'Order is with you. Navigate to the customer and complete delivery.'
+                  : waitingForPacking
+                      ? 'Head to the store now. Pickup unlocks as soon as the store marks packing completed.'
+                      : 'The store has packed this order. Collect it and tap Order picked up.',
             ),
             const SizedBox(height: 12),
           ],
@@ -303,9 +322,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 _BillRow(label: 'Handling', value: rupees(order.handlingFee)),
                 const Divider(),
                 _BillRow(
-                  label: order.isCod
-                      ? (order.isPaid ? 'COD Collected' : 'Collect from customer')
-                      : 'Paid online',
+                  label: 'Paid online',
                   value: rupees(order.total),
                   strong: true,
                 ),
@@ -315,15 +332,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
-                      color: order.isPaid
-                          ? AppColors.online.withValues(alpha: 0.12)
-                          : const Color(0xFFFFF7ED),
+                      color: AppColors.online.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: Text(
-                      order.paymentLabel,
+                    child: const Text(
+                      'Paid online',
                       style: TextStyle(
-                        color: order.isPaid ? AppColors.online : AppColors.warning,
+                        color: AppColors.online,
                         fontWeight: FontWeight.w800,
                         fontSize: 12.5,
                       ),
@@ -351,7 +366,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: FilledButton(
-                  onPressed: session.acting
+                  onPressed: session.acting || waitingForPacking
                       ? null
                       : () {
                           if (order.isAvailable) {
@@ -364,15 +379,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             });
                             return;
                           }
-                          if (needsCollection) {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    OrderPaymentCollectionScreen(order: order),
-                              ),
-                            );
-                            return;
-                          }
                           _run(
                             () => session.advance(order),
                             popOnSuccess: order.status == 'out_for_delivery',
@@ -380,7 +386,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         },
                   style: FilledButton.styleFrom(
                     backgroundColor:
-                        order.isAvailable || order.status == 'preparing' || needsCollection
+                        order.isAvailable || order.status == 'preparing'
                             ? AppColors.online
                             : AppColors.primary,
                     minimumSize: const Size.fromHeight(54),

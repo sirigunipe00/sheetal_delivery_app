@@ -16,6 +16,7 @@ class DriverProfile {
     this.rejectionReason,
     this.latitude,
     this.longitude,
+    this.warehouseId,
   });
 
   final String id;
@@ -34,6 +35,7 @@ class DriverProfile {
   final String? rejectionReason;
   final double? latitude;
   final double? longitude;
+  final String? warehouseId;
 
   bool get isApproved => verificationStatus == 'approved';
   bool get isPendingReview => verificationStatus == 'pending_review';
@@ -77,6 +79,7 @@ class DriverProfile {
       rejectionReason: map['rejection_reason']?.toString(),
       latitude: _asDouble(map['latitude']),
       longitude: _asDouble(map['longitude']),
+      warehouseId: map['warehouse_id']?.toString(),
     );
   }
 
@@ -86,16 +89,72 @@ class DriverProfile {
   }
 }
 
+class StoreOption {
+  const StoreOption({
+    required this.id,
+    required this.code,
+    required this.name,
+    this.address = '',
+    this.city = '',
+    this.pincode = '',
+  });
+
+  final String id;
+  final String code;
+  final String name;
+  final String address;
+  final String city;
+  final String pincode;
+
+  String get displayLabel {
+    final suffix = city.isNotEmpty ? ' · $city' : '';
+    return code.isNotEmpty ? '$name ($code)$suffix' : '$name$suffix';
+  }
+
+  String get fullLocation {
+    final parts = <String>[];
+    final addr = address.trim();
+    final c = city.trim();
+    final pin = pincode.trim();
+    if (addr.isNotEmpty) parts.add(addr);
+    if (c.isNotEmpty && !addr.toLowerCase().contains(c.toLowerCase())) {
+      parts.add(c);
+    }
+    if (pin.isNotEmpty && !addr.contains(pin)) {
+      if (parts.isNotEmpty) {
+        parts[parts.length - 1] = '${parts.last} - $pin';
+      } else {
+        parts.add(pin);
+      }
+    }
+    return parts.join(', ');
+  }
+
+  factory StoreOption.fromMap(Map<String, dynamic> map) {
+    return StoreOption(
+      id: map['id']?.toString() ?? '',
+      code: map['code']?.toString().trim() ?? '',
+      name: map['name']?.toString().trim() ?? 'Store',
+      address: map['address']?.toString().trim() ?? '',
+      city: map['city']?.toString().trim() ?? '',
+      pincode: map['pincode']?.toString().trim() ?? '',
+    );
+  }
+}
+
 class DriverRegistrationDraft {
   String fullName = '';
   String phone = '';
   String email = '';
   String password = '';
   String address = '';
+  String? warehouseId;
   String emergencyContact = '';
   String vehicleType = 'bike';
   String vehicleNumber = '';
   String licenceNumber = '';
+  String panNumber = '';
+  final Map<String, String> documentPaths = {};
   String upiId = '';
   String accountHolder = '';
   String accountNumber = '';

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
+import 'package:sheetal_driver_app/widgets/sheetal_mart_logo.dart';
 
 /// Branded animated splash screen for Sheetal Delivery Partner.
 class SplashScreen extends StatefulWidget {
@@ -117,7 +118,7 @@ class _SplashScreenState extends State<SplashScreen>
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(30),
                                     child: Image.asset(
-                                      'assets/images/logo_main.png',
+                                      SheetalMartLogo.asset,
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, _, _) => Container(
                                         color: AppColors.primary,

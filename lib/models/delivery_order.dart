@@ -46,10 +46,11 @@ class DeliveryOrder {
     this.driverId,
     this.latitude,
     this.longitude,
-    this.codPaymentMethod,
-    this.codCollectedAt,
-    this.codCollectedBy,
     this.razorpayPaymentId,
+    this.storeStatus = 'pending',
+    this.packedAt,
+    this.warehouseId,
+    this.updatedAt,
   });
 
   final String id;
@@ -70,16 +71,37 @@ class DeliveryOrder {
   final String? driverId;
   final double? latitude;
   final double? longitude;
-  final String? codPaymentMethod;
-  final DateTime? codCollectedAt;
-  final String? codCollectedBy;
   final String? razorpayPaymentId;
+  /// Store must accept before a partner can claim the order.
+  final String storeStatus;
+
+  /// Set when store staff finish packing; pickup is blocked until then.
+  final DateTime? packedAt;
+
+  /// Warehouse / store that owns this order.
+  final String? warehouseId;
+
+  /// Last update timestamp (e.g., when marked delivered).
+  final DateTime? updatedAt;
+
+  bool get isPacked => packedAt != null;
+
+  /// Compact order number for cards, e.g. `#8128`.
+  String get shortNumber {
+    final cleaned = orderNumber.replaceAll('#', '').trim();
+    if (cleaned.length <= 6) return '#$cleaned';
+    return '#${cleaned.substring(cleaned.length - 4)}';
+  }
 
   /// How long a placed order stays visible as a new offer for partners.
   static const offerMaxAge = Duration(minutes: 60);
 
+  bool get isStoreAccepted => storeStatus.toLowerCase() == 'accepted';
+
   bool get isAvailable =>
-      status == 'placed' && (driverId == null || driverId!.isEmpty);
+      status == 'placed' &&
+      isStoreAccepted &&
+      (driverId == null || driverId!.isEmpty);
 
   /// Fresh enough to show/alert drivers (hides stale "2 days ago" placed orders).
   bool get isFreshOffer {
@@ -87,33 +109,16 @@ class DeliveryOrder {
     return DateTime.now().difference(createdAt) <= offerMaxAge;
   }
 
-  bool get isCod => paymentMethod.toLowerCase().contains('cod');
-
   bool get isPaid => paymentStatus.toLowerCase() == 'paid';
 
-  bool get isPaidViaQr =>
-      isPaid && (codPaymentMethod?.toLowerCase() == 'upi_qr');
-
-  bool get isPaidViaCash =>
-      isPaid && (codPaymentMethod?.toLowerCase() == 'cash');
-
-  bool get needsCodCollection =>
-      isCod && !isPaid && status != 'cancelled' && status != 'delivered';
-
-  String get paymentLabel {
-    if (!isCod) return 'Paid online';
-    if (isPaidViaQr) return 'Paid via UPI QR';
-    if (isPaidViaCash) return 'Cash collected';
-    if (isPaid) return 'COD paid';
-    return 'Cash on delivery';
-  }
+  String get paymentLabel => 'Paid online';
 
   String get statusLabel {
     switch (status) {
       case 'placed':
         return 'New order';
       case 'preparing':
-        return 'Accepted';
+        return isPacked ? 'Packed · ready for pickup' : 'Store is packing';
       case 'out_for_delivery':
         return 'On the way';
       case 'delivered':
@@ -143,14 +148,6 @@ class DeliveryOrder {
       created = DateTime.now();
     }
 
-    DateTime? collectedAt;
-    final rawCollected = map['cod_collected_at'];
-    if (rawCollected != null) {
-      try {
-        collectedAt = DateTime.parse(rawCollected.toString()).toLocal();
-      } catch (_) {}
-    }
-
     final id = map['id']?.toString() ?? '';
     final number = map['order_number']?.toString() ??
         (id.length > 6 ? 'SHT${id.substring(0, 6).toUpperCase()}' : 'SHT');
@@ -160,8 +157,8 @@ class DeliveryOrder {
       id: id,
       orderNumber: number,
       status: map['status']?.toString() ?? 'placed',
-      paymentMethod: map['payment_method']?.toString() ?? 'cod',
-      paymentStatus: map['payment_status']?.toString() ?? 'pending',
+      paymentMethod: map['payment_method']?.toString() ?? 'online',
+      paymentStatus: map['payment_status']?.toString() ?? 'paid',
       subtotal: _asInt(map['subtotal']),
       deliveryFee: _asInt(map['delivery_fee']),
       handlingFee: _asInt(map['handling_fee']),
@@ -175,25 +172,24 @@ class DeliveryOrder {
       driverId: (driver == null || driver.isEmpty) ? null : driver,
       latitude: _asDouble(map['delivery_lat'] ?? map['latitude']),
       longitude: _asDouble(map['delivery_lng'] ?? map['longitude']),
-      codPaymentMethod: map['cod_payment_method']?.toString(),
-      codCollectedAt: collectedAt,
-      codCollectedBy: map['cod_collected_by']?.toString(),
       razorpayPaymentId: map['razorpay_payment_id']?.toString(),
+      storeStatus: map['store_status']?.toString() ?? 'pending',
+      packedAt: _asTime(map['store_packed_at']),
+      warehouseId: map['warehouse_id']?.toString(),
+      updatedAt: _asTime(map['updated_at']),
     );
   }
 
   DeliveryOrder copyWith({
     String? status,
     String? paymentStatus,
-    String? codPaymentMethod,
-    DateTime? codCollectedAt,
-    String? codCollectedBy,
     String? razorpayPaymentId,
     String? driverId,
     bool clearDriver = false,
     double? latitude,
     double? longitude,
     List<DeliveryItem>? items,
+    DateTime? updatedAt,
   }) {
     return DeliveryOrder(
       id: id,
@@ -214,10 +210,11 @@ class DeliveryOrder {
       driverId: clearDriver ? null : (driverId ?? this.driverId),
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
-      codPaymentMethod: codPaymentMethod ?? this.codPaymentMethod,
-      codCollectedAt: codCollectedAt ?? this.codCollectedAt,
-      codCollectedBy: codCollectedBy ?? this.codCollectedBy,
       razorpayPaymentId: razorpayPaymentId ?? this.razorpayPaymentId,
+      storeStatus: storeStatus,
+      packedAt: packedAt,
+      warehouseId: warehouseId,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -248,6 +245,11 @@ class DeliveryOrder {
 int _asInt(dynamic value) {
   if (value is num) return value.round();
   return num.tryParse(value?.toString() ?? '')?.round() ?? 0;
+}
+
+DateTime? _asTime(dynamic value) {
+  if (value == null) return null;
+  return DateTime.tryParse(value.toString())?.toLocal();
 }
 
 double? _asDouble(dynamic value) {

@@ -5,6 +5,7 @@ import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/screens/register_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
+import 'package:sheetal_driver_app/widgets/sheetal_mart_logo.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -45,60 +46,6 @@ class _AuthScreenState extends State<AuthScreen> {
       if (!mounted) return;
       setState(() => _error = explainError(failure));
     }
-  }
-
-  void _showForgotPasswordDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text(
-          'Forgot Password?',
-          style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.plum),
-        ),
-        content: const Text(
-          'Contact your Sheetal Mart dispatch admin to reset your partner account password.',
-          style: TextStyle(color: AppColors.muted, height: 1.4),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              minimumSize: const Size(90, 42),
-            ),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showSupportDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text(
-          'Partner Support',
-          style: TextStyle(fontWeight: FontWeight.w800, color: AppColors.plum),
-        ),
-        content: const Text(
-          'Need help logging in or verifying your delivery partner account? Reach out to your Sheetal Mart store manager or dispatch team.',
-          style: TextStyle(color: AppColors.muted, height: 1.4),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              minimumSize: const Size(90, 42),
-            ),
-            child: const Text('Got it'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -175,6 +122,8 @@ class _AuthScreenState extends State<AuthScreen> {
                                   'assets/images/delivery_rider_hero.png',
                                   fit: BoxFit.contain,
                                   alignment: Alignment.bottomRight,
+                                  filterQuality: FilterQuality.high,
+                                  isAntiAlias: true,
                                   errorBuilder: (_, _, _) => const SizedBox(),
                                 ),
                               ),
@@ -190,25 +139,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Container(
-                                          width: 48,
-                                          height: 48,
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.28),
-                                            borderRadius:
-                                                BorderRadius.circular(14),
-                                            border: Border.all(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.35),
-                                            ),
-                                          ),
-                                          child: const Icon(
-                                            Icons.two_wheeler_rounded,
-                                            color: Colors.white,
-                                            size: 28,
-                                          ),
-                                        ),
+                                        const SheetalMartLogo(size: 48),
                                         const SizedBox(width: 10),
                                         Flexible(
                                           child: Column(
@@ -364,43 +295,43 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: GestureDetector(
-                                onTap: _showForgotPasswordDialog,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    const Text(
-                                      'Forgot Password?',
-                                      style: TextStyle(
-                                        color: Color(0xFFC91E7C),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Container(
-                                      width: 96,
-                                      height: 1.5,
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [
-                                            const Color(0xFFEC5BB0)
-                                                .withValues(alpha: 0.2),
-                                            const Color(0xFFC91E7C)
-                                                .withValues(alpha: 0.65),
-                                            const Color(0xFFEC5BB0)
-                                                .withValues(alpha: 0.2),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            // const SizedBox(height: 10),
+                            // Align(
+                            //   alignment: Alignment.centerRight,
+                            //   child: GestureDetector(
+                            //     onTap: _showForgotPasswordDialog,
+                            //     child: Column(
+                            //       crossAxisAlignment: CrossAxisAlignment.end,
+                            //       children: [
+                            //         const Text(
+                            //           'Forgot Password?',
+                            //           style: TextStyle(
+                            //             color: Color(0xFFC91E7C),
+                            //             fontWeight: FontWeight.w700,
+                            //             fontSize: 13,
+                            //           ),
+                            //         ),
+                            //         const SizedBox(height: 2),
+                            //         Container(
+                            //           width: 96,
+                            //           height: 1.5,
+                            //           decoration: BoxDecoration(
+                            //             gradient: LinearGradient(
+                            //               colors: [
+                            //                 const Color(0xFFEC5BB0)
+                            //                     .withValues(alpha: 0.2),
+                            //                 const Color(0xFFC91E7C)
+                            //                     .withValues(alpha: 0.65),
+                            //                 const Color(0xFFEC5BB0)
+                            //                     .withValues(alpha: 0.2),
+                            //               ],
+                            //             ),
+                            //           ),
+                            //         ),
+                            //       ],
+                            //     ),
+                            //   ),
+                            // ),
                             if (_error != null) ...[
                               const SizedBox(height: 10),
                               Text(
@@ -512,54 +443,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                   ],
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 22),
-
-                            // Footer: "─── Need help? Contact Support ───"
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Divider(
-                                    color: AppColors.muted
-                                        .withValues(alpha: 0.22),
-                                    thickness: 1,
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  child: GestureDetector(
-                                    onTap: _showSupportDialog,
-                                    child: const Text.rich(
-                                      TextSpan(
-                                        text: 'Need help? ',
-                                        style: TextStyle(
-                                          color: AppColors.muted,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                        children: [
-                                          TextSpan(
-                                            text: 'Contact Support',
-                                            style: TextStyle(
-                                              color: Color(0xFFC91E7C),
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Divider(
-                                    color: AppColors.muted
-                                        .withValues(alpha: 0.22),
-                                    thickness: 1,
-                                  ),
-                                ),
-                              ],
                             ),
                           ],
                         ),

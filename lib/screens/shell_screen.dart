@@ -5,7 +5,6 @@ import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
-import 'package:sheetal_driver_app/screens/cod/cod_wallet_screen.dart';
 import 'package:sheetal_driver_app/screens/history_screen.dart';
 import 'package:sheetal_driver_app/screens/home_screen.dart';
 import 'package:sheetal_driver_app/screens/order_detail_screen.dart';
@@ -66,7 +65,6 @@ class _ShellScreenState extends State<ShellScreen> {
     final session = DriverScope.of(context);
     final pages = const [
       HomeScreen(),
-      CodWalletScreen(embedded: true),
       HistoryScreen(),
       ProfileScreen(),
     ];
@@ -84,11 +82,6 @@ class _ShellScreenState extends State<ShellScreen> {
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home),
                   label: 'Home',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.account_balance_wallet_outlined),
-                  selectedIcon: Icon(Icons.account_balance_wallet),
-                  label: 'Wallet',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.receipt_long_outlined),

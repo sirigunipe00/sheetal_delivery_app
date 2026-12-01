@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:sheetal_driver_app/models/cod_payment.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
@@ -29,6 +28,18 @@ class DriverRepository {
     return DriverProfile.fromMap(row);
   }
 
+  Future<List<StoreOption>> fetchActiveStores() async {
+    final rows = await _db
+        .from('warehouses')
+        .select('id, code, name, address, city, pincode')
+        .eq('is_active', true)
+        .order('name', ascending: true);
+    return [
+      for (final row in rows as List)
+        if (row is Map) StoreOption.fromMap(Map<String, dynamic>.from(row)),
+    ];
+  }
+
   Future<DriverProfile> upsertProfile({
     required String id,
     required String fullName,
@@ -37,33 +48,45 @@ class DriverRepository {
     required String vehicleNumber,
     String vehicleType = 'bike',
     String licenceNumber = '',
+    String panNumber = '',
     String address = '',
     String emergencyContact = '',
     bool phoneVerified = false,
     String verificationStatus = 'draft',
     String? profilePhotoUrl,
+    String? warehouseId,
   }) async {
-    final row = await _db
-        .from('drivers')
-        .upsert({
-          'id': id,
-          'full_name': fullName,
-          'phone': phone,
-          'email': email,
-          'vehicle_number': vehicleNumber,
-          'vehicle_type': vehicleType,
-          'licence_number': licenceNumber,
-          'address': address,
-          'emergency_contact': emergencyContact,
-          'phone_verified': phoneVerified,
-          'verification_status': verificationStatus,
-          'profile_photo_url': profilePhotoUrl,
-          'is_online': false,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        })
-        .select()
-        .single();
-    return DriverProfile.fromMap(row);
+    final payload = <String, dynamic>{
+      'id': id,
+      'full_name': fullName,
+      'phone': phone,
+      'email': email,
+      'vehicle_number': vehicleNumber,
+      'vehicle_type': vehicleType,
+      'licence_number': licenceNumber,
+      if (panNumber.trim().isNotEmpty) 'pan_number': panNumber.trim().toUpperCase(),
+      'address': address,
+      'emergency_contact': emergencyContact,
+      if (warehouseId != null && warehouseId.isNotEmpty)
+        'warehouse_id': warehouseId,
+      'phone_verified': phoneVerified,
+      'verification_status': verificationStatus,
+      'profile_photo_url': profilePhotoUrl,
+      'is_online': false,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    try {
+      final row = await _db.from('drivers').upsert(payload).select().single();
+      return DriverProfile.fromMap(row);
+    } catch (e) {
+      if (payload.containsKey('pan_number') &&
+          e.toString().toLowerCase().contains('pan_number')) {
+        payload.remove('pan_number');
+        final row = await _db.from('drivers').upsert(payload).select().single();
+        return DriverProfile.fromMap(row);
+      }
+      rethrow;
+    }
   }
 
   Future<String?> requestPhoneOtp(String phone) async {
@@ -133,7 +156,10 @@ class DriverRepository {
     required String localPath,
   }) async {
     final file = File(localPath);
-    final ext = localPath.split('.').last.toLowerCase();
+    final originalName = localPath.split(RegExp(r'[/\\]')).last;
+    final ext = originalName.contains('.')
+        ? originalName.split('.').last.toLowerCase()
+        : 'jpg';
     final path = '$driverId/$docType.$ext';
     final bytes = await file.readAsBytes();
     await _db.storage.from('driver-documents').uploadBinary(
@@ -152,7 +178,7 @@ class DriverRepository {
       'doc_type': docType,
       'storage_path': path,
       'public_url': signed,
-      'file_name': '$docType.$ext',
+      'file_name': originalName.isNotEmpty ? originalName : '$docType.$ext',
       'mime_type': ext == 'png' ? 'image/png' : 'image/jpeg',
     }, onConflict: 'driver_id,doc_type');
     return signed;
@@ -211,16 +237,21 @@ class DriverRepository {
     }).eq('id', driverId);
   }
 
-  Future<List<DeliveryOrder>> fetchPlaced() {
+  Future<List<DeliveryOrder>> fetchPlaced({String? warehouseId}) {
     final since = DateTime.now()
         .toUtc()
         .subtract(DeliveryOrder.offerMaxAge)
         .toIso8601String();
-    return _orders((query) => query
-        .eq('status', 'placed')
-        .gte('created_at', since)
-        .order('created_at', ascending: false)
-        .limit(40));
+    return _orders((query) {
+      var q = query
+          .eq('status', 'placed')
+          .eq('store_status', 'accepted')
+          .gte('created_at', since);
+      if (warehouseId != null && warehouseId.isNotEmpty) {
+        q = q.eq('warehouse_id', warehouseId);
+      }
+      return q.order('created_at', ascending: false).limit(40);
+    });
   }
 
   Future<List<DeliveryOrder>> fetchActive(String driverId) {
@@ -234,8 +265,8 @@ class DriverRepository {
     return _orders((query) => query
         .eq('driver_id', driverId)
         .eq('status', 'delivered')
-        .order('created_at', ascending: false)
-        .limit(50));
+        .order('updated_at', ascending: false)
+        .limit(200));
   }
 
   Future<DeliveryOrder?> fetchOrder(String id) async {
@@ -256,6 +287,7 @@ class DriverRepository {
         .update(payload)
         .eq('id', orderId)
         .eq('status', 'placed')
+        .eq('store_status', 'accepted')
         .isFilter('driver_id', null)
         .select();
     final rows = _asOrders(data);
@@ -332,6 +364,44 @@ class DriverRepository {
     }
   }
 
+  Future<DeliveryStore?> fetchWarehouseById(String warehouseId) async {
+    try {
+      final row = await _db
+          .from('warehouses')
+          .select('id, code, name, phone, address, city, pincode, latitude, longitude')
+          .eq('id', warehouseId)
+          .maybeSingle();
+      if (row == null) return null;
+      final addrParts = <String>[];
+      final address = row['address']?.toString().trim() ?? '';
+      final city = row['city']?.toString().trim() ?? '';
+      final pincode = row['pincode']?.toString().trim() ?? '';
+      if (address.isNotEmpty) addrParts.add(address);
+      if (city.isNotEmpty &&
+          !address.toLowerCase().contains(city.toLowerCase())) {
+        addrParts.add(city);
+      }
+      if (pincode.isNotEmpty && !address.contains(pincode)) {
+        if (addrParts.isNotEmpty) {
+          addrParts[addrParts.length - 1] = '${addrParts.last} - $pincode';
+        } else {
+          addrParts.add(pincode);
+        }
+      }
+      return DeliveryStore(
+        name: row['name']?.toString().trim() ?? DeliveryStore.fallback.name,
+        phone: row['phone']?.toString().trim() ?? '',
+        address: addrParts.isEmpty
+            ? DeliveryStore.fallback.address
+            : addrParts.join(', '),
+        latitude: double.tryParse(row['latitude']?.toString() ?? ''),
+        longitude: double.tryParse(row['longitude']?.toString() ?? ''),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<DeliveryStore> fetchStore() async {
     try {
       final row =
@@ -378,284 +448,5 @@ class DriverRepository {
       for (final row in data)
         if (row is Map) DeliveryOrder.fromMap(Map<String, dynamic>.from(row)),
     ];
-  }
-
-  // ---------------------------------------------------------------------------
-  // COD Payment Collection, Dynamic Razorpay QR & Cash Settlements
-  // ---------------------------------------------------------------------------
-
-  Future<CodQrCreateResult> createCodQr({
-    required String orderId,
-    bool forceRegenerate = false,
-  }) async {
-    try {
-      final res = await _db.functions.invoke(
-        'create-cod-qr',
-        body: {
-          'order_id': orderId,
-          'force_regenerate': forceRegenerate,
-        },
-      );
-      final map = _mapFromDynamic(res.data);
-      if (map == null) {
-        return const CodQrCreateResult(error: 'Invalid response from QR server');
-      }
-      if (map['already_paid'] == true) {
-        return const CodQrCreateResult(alreadyPaid: true);
-      }
-      if (map['ok'] != true) {
-        return CodQrCreateResult(
-          featureUnavailable: map['code'] == 'qr_feature_unavailable',
-          error: map['error']?.toString() ?? 'Could not generate UPI QR',
-        );
-      }
-      final qrMap = _mapFromDynamic(map['qr']);
-      if (qrMap == null) {
-        return const CodQrCreateResult(error: 'Missing QR details in response');
-      }
-      return CodQrCreateResult(qr: CodQrSession.fromMap(qrMap));
-    } catch (e) {
-      final details = _extractFunctionMap(e);
-      if (details != null) {
-        if (details['already_paid'] == true) {
-          return const CodQrCreateResult(alreadyPaid: true);
-        }
-        return CodQrCreateResult(
-          featureUnavailable: details['code'] == 'qr_feature_unavailable',
-          error: details['error']?.toString() ?? _extractFunctionError(e),
-        );
-      }
-      return CodQrCreateResult(error: _extractFunctionError(e));
-    }
-  }
-
-  Future<CodQrVerifyResult> verifyCodQrPayment({
-    required String orderId,
-    String? razorpayQrId,
-  }) async {
-    try {
-      final res = await _db.functions.invoke(
-        'verify-cod-qr-payment',
-        body: {
-          'order_id': orderId,
-          if (razorpayQrId != null && razorpayQrId.isNotEmpty)
-            'razorpay_qr_id': razorpayQrId,
-        },
-      );
-      final map = _mapFromDynamic(res.data);
-      if (map == null) {
-        return const CodQrVerifyResult(paid: false, qrStatus: 'error', error: 'Invalid verify response');
-      }
-      final qrMap = _mapFromDynamic(map['qr']);
-      final colMap = _mapFromDynamic(map['collection']);
-      final paid = map['payment_status'] == 'paid';
-      return CodQrVerifyResult(
-        paid: paid,
-        qrStatus: map['qr_status']?.toString() ?? (paid ? 'paid' : 'pending'),
-        qr: qrMap == null ? null : CodQrSession.fromMap(qrMap),
-        collection: colMap == null ? null : CodCollectionRecord.fromMap(colMap),
-        error: map['ok'] == false ? map['error']?.toString() : null,
-      );
-    } catch (e) {
-      final details = _extractFunctionMap(e);
-      return CodQrVerifyResult(
-        paid: details?['payment_status'] == 'paid',
-        qrStatus: details?['qr_status']?.toString() ?? 'error',
-        error: details?['error']?.toString() ?? _extractFunctionError(e),
-      );
-    }
-  }
-
-  Future<CodCollectionRecord> recordCodCashCollection({
-    required String orderId,
-    required String idempotencyKey,
-    String? notes,
-  }) async {
-    try {
-      final res = await _db.functions.invoke(
-        'record-cod-cash-collection',
-        body: {
-          'order_id': orderId,
-          'idempotency_key': idempotencyKey,
-          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
-        },
-      );
-      final map = _mapFromDynamic(res.data);
-      if (map == null || map['ok'] != true) {
-        throw Exception(map?['error']?.toString() ?? 'Could not record cash collection');
-      }
-      final col = await fetchOrderCollection(orderId);
-      if (col != null) return col;
-      final resMap = _mapFromDynamic(map['result']);
-      return CodCollectionRecord(
-        id: resMap?['collection_id']?.toString() ?? '',
-        orderId: orderId,
-        driverId: _db.auth.currentUser?.id ?? '',
-        collectionMethod: 'cash',
-        amountPaise: (resMap?['amount_paise'] as num?)?.round() ?? 0,
-        status: 'verified',
-        verificationSource: 'driver_cash_confirmation',
-        collectedAt: DateTime.now(),
-        notes: notes,
-      );
-    } catch (e) {
-      final details = _extractFunctionMap(e);
-      if (details != null && details['error'] != null) {
-        throw Exception(details['error'].toString());
-      }
-      throw Exception(_extractFunctionError(e));
-    }
-  }
-
-  Future<CashSettlementRequest> submitCashSettlement({
-    required int amountPaise,
-    required String handoverMode,
-    required String idempotencyKey,
-    String? referenceNote,
-    String? driverNote,
-  }) async {
-    try {
-      final res = await _db.functions.invoke(
-        'submit-cash-settlement',
-        body: {
-          'amount_paise': amountPaise,
-          'handover_mode': handoverMode,
-          'idempotency_key': idempotencyKey,
-          if (referenceNote != null && referenceNote.trim().isNotEmpty)
-            'reference_note': referenceNote.trim(),
-          if (driverNote != null && driverNote.trim().isNotEmpty)
-            'driver_note': driverNote.trim(),
-        },
-      );
-      final map = _mapFromDynamic(res.data);
-      if (map == null || map['ok'] != true) {
-        throw Exception(map?['error']?.toString() ?? 'Settlement submission failed');
-      }
-      final resultMap = _mapFromDynamic(map['result']);
-      final reqMap = _mapFromDynamic(resultMap?['settlement']);
-      if (reqMap == null) {
-        throw Exception('Missing settlement record in response');
-      }
-      return CashSettlementRequest.fromMap(reqMap);
-    } catch (e) {
-      final details = _extractFunctionMap(e);
-      if (details != null && details['error'] != null) {
-        throw Exception(details['error'].toString());
-      }
-      throw Exception(_extractFunctionError(e));
-    }
-  }
-
-  Future<CodQrSession?> fetchOrderLatestQr(String orderId) async {
-    try {
-      final row = await _db
-          .from('cod_payment_qrs')
-          .select()
-          .eq('order_id', orderId)
-          .order('created_at', ascending: false)
-          .limit(1)
-          .maybeSingle();
-      if (row == null) return null;
-      return CodQrSession.fromMap(Map<String, dynamic>.from(row));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<CodCollectionRecord?> fetchOrderCollection(String orderId) async {
-    try {
-      final row = await _db
-          .from('cod_collections')
-          .select()
-          .eq('order_id', orderId)
-          .maybeSingle();
-      if (row == null) return null;
-      return CodCollectionRecord.fromMap(Map<String, dynamic>.from(row));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<CodWalletSummary> fetchCodWalletSummary(String driverId) async {
-    try {
-      final results = await Future.wait([
-        _db
-            .from('driver_cod_balances')
-            .select()
-            .eq('driver_id', driverId)
-            .maybeSingle(),
-        _db
-            .from('cod_collections')
-            .select()
-            .eq('driver_id', driverId)
-            .order('collected_at', ascending: false)
-            .limit(40),
-        _db
-            .from('cash_settlement_requests')
-            .select()
-            .eq('driver_id', driverId)
-            .order('created_at', ascending: false)
-            .limit(40),
-        _db
-            .from('driver_financial_ledger')
-            .select()
-            .eq('driver_id', driverId)
-            .order('created_at', ascending: false)
-            .limit(60),
-      ]);
-
-      final balanceRow = results[0] as Map<String, dynamic>?;
-      final balance = balanceRow == null
-          ? DriverCodBalance.empty
-          : DriverCodBalance.fromMap(balanceRow);
-
-      final collections = [
-        for (final row in results[1] as List)
-          if (row is Map) CodCollectionRecord.fromMap(Map<String, dynamic>.from(row)),
-      ];
-      final settlements = [
-        for (final row in results[2] as List)
-          if (row is Map) CashSettlementRequest.fromMap(Map<String, dynamic>.from(row)),
-      ];
-      final ledger = [
-        for (final row in results[3] as List)
-          if (row is Map) FinancialLedgerEntry.fromMap(Map<String, dynamic>.from(row)),
-      ];
-
-      return CodWalletSummary(
-        balance: balance,
-        collections: collections,
-        settlements: settlements,
-        ledger: ledger,
-      );
-    } catch (_) {
-      return CodWalletSummary.empty;
-    }
-  }
-
-  Map<String, dynamic>? _mapFromDynamic(dynamic value) {
-    if (value is Map<String, dynamic>) return value;
-    if (value is Map) return Map<String, dynamic>.from(value);
-    return null;
-  }
-
-  Map<String, dynamic>? _extractFunctionMap(Object error) {
-    try {
-      final details = (error as dynamic).details;
-      return _mapFromDynamic(details);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  String _extractFunctionError(Object error) {
-    final map = _extractFunctionMap(error);
-    if (map != null && map['error'] != null) {
-      return map['error'].toString();
-    }
-    return error
-        .toString()
-        .replaceFirst('Exception: ', '')
-        .replaceFirst(RegExp(r'^FunctionException\([^)]*\)\s*'), '');
   }
 }
