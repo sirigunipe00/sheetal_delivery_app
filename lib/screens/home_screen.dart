@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/external_links.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
-import 'package:sheetal_driver_app/screens/order_detail_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
@@ -19,6 +19,9 @@ class HomeScreen extends StatelessWidget {
     final session = DriverScope.of(context);
     final profile = session.profile;
     final store = session.currentStore;
+    final rp = AppResponsive.of(context);
+    final headerPad = rp.isShort ? 10.0 : 16.0;
+    final logoSize = rp.isCompact || rp.isShort ? 40.0 : 46.0;
 
     return Column(
       children: [
@@ -26,10 +29,10 @@ class HomeScreen extends StatelessWidget {
         Container(
           width: double.infinity,
           padding: EdgeInsets.fromLTRB(
-            20,
-            MediaQuery.paddingOf(context).top + 16,
-            20,
-            20,
+            rp.pageGutter + 4,
+            MediaQuery.paddingOf(context).top + headerPad,
+            rp.pageGutter + 4,
+            rp.isShort ? 14 : 20,
           ),
           decoration: const BoxDecoration(
             gradient: AppColors.headerGradient,
@@ -40,7 +43,7 @@ class HomeScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const SheetalMartLogo(size: 46),
+                  SheetalMartLogo(size: logoSize),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -48,9 +51,9 @@ class HomeScreen extends StatelessWidget {
                       children: [
                         Text(
                           greetingForNow(),
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Colors.white70,
-                            fontSize: 13.5,
+                            fontSize: rp.font(13.5, min: 12, max: 14),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -58,9 +61,9 @@ class HomeScreen extends StatelessWidget {
                           profile?.firstName ?? 'Partner',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: Colors.white,
-                            fontSize: 25,
+                            fontSize: rp.font(rp.isShort ? 22 : 25, min: 20, max: 26),
                             fontWeight: FontWeight.w800,
                             height: 1.15,
                           ),
@@ -71,16 +74,23 @@ class HomeScreen extends StatelessWidget {
                   _OnlineToggle(
                     online: session.isOnline,
                     busy: session.busy,
-                    enabled: session.canGoOnline || session.isOnline,
+                    enabled: session.isOnline
+                        ? session.canGoOffline
+                        : session.canGoOnline,
+                    lockedReason: session.isOnline && session.hasActiveDelivery
+                        ? 'Finish delivery to go offline'
+                        : null,
                     onChanged: session.setOnline,
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              SizedBox(height: rp.isShort ? 10 : 14),
               Text(
-                session.isOnline
-                    ? 'Online · new orders will alert you'
-                    : 'Offline · order alerts are paused',
+                session.hasActiveDelivery
+                    ? 'Delivery in progress · stay online until done'
+                    : session.isOnline
+                        ? 'Online · new orders will alert you'
+                        : 'Offline · order alerts are paused',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 14,
@@ -172,23 +182,41 @@ class _OnlineToggle extends StatelessWidget {
     required this.busy,
     required this.onChanged,
     this.enabled = true,
+    this.lockedReason,
   });
 
   final bool online;
   final bool busy;
   final bool enabled;
+  final String? lockedReason;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: busy || !enabled ? null : () => onChanged(!online),
+      onTap: busy
+          ? null
+          : !enabled
+              ? () {
+                  final reason = lockedReason;
+                  if (reason == null || reason.isEmpty) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(reason),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              : () => onChanged(!online),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         decoration: BoxDecoration(
           color: online ? const Color(0xFF7CB518) : const Color(0x33FFFFFF),
           borderRadius: BorderRadius.circular(30),
+          border: online && lockedReason != null
+              ? Border.all(color: Colors.white.withValues(alpha: 0.55))
+              : null,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -197,7 +225,11 @@ class _OnlineToggle extends StatelessWidget {
               const DeliveryLoader.compact(size: 16)
             else
               Icon(
-                online ? Icons.bolt_rounded : Icons.power_settings_new,
+                online
+                    ? (lockedReason != null
+                        ? Icons.lock_outline_rounded
+                        : Icons.bolt_rounded)
+                    : Icons.power_settings_new,
                 color: Colors.white,
                 size: 18,
               ),
@@ -807,7 +839,11 @@ class _ActiveOrderFlowCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: () => ExternalLinks.navigate(order),
+                          onPressed: () => ExternalLinks.navigate(
+                            order,
+                            originLat: session.position?.latitude,
+                            originLng: session.position?.longitude,
+                          ),
                           icon: const Icon(Icons.navigation_outlined, size: 17),
                           label: const Text('Navigate'),
                           style: OutlinedButton.styleFrom(
@@ -850,31 +886,12 @@ class _ActiveOrderFlowCard extends StatelessWidget {
       );
     }
 
-    // Step E2: AT CUSTOMER LOCATION -> Handover Parcel (Screenshot 3)
+    // Step E2: AT CUSTOMER LOCATION -> Handover Parcel
     return _FlowCardShell(
       badgeText: 'AT CUSTOMER LOCATION',
       earning: earning,
       child: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFECFDF5),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFA7F3D0)),
-            ),
-            child: Text(
-              'Customer notified: ${order.customerName} has been alerted that you reached the drop location.',
-              style: const TextStyle(
-                fontSize: 13.5,
-                height: 1.4,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF065F46),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -915,16 +932,14 @@ class _ActiveOrderFlowCard extends StatelessWidget {
                   icon: const Icon(Icons.call_rounded, color: AppColors.primary),
                 ),
                 IconButton(
-                  tooltip: 'Order map & details',
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => OrderDetailScreen(order: order),
-                      ),
-                    );
-                  },
+                  tooltip: 'Navigate to drop',
+                  onPressed: () => ExternalLinks.navigate(
+                    order,
+                    originLat: session.position?.latitude,
+                    originLng: session.position?.longitude,
+                  ),
                   icon: const Icon(
-                    Icons.map_outlined,
+                    Icons.navigation_rounded,
                     color: AppColors.primary,
                   ),
                 ),

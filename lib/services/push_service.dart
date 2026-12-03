@@ -19,7 +19,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     await OfferAlertService.instance.init();
 
     final data = message.data;
-    if (data['type'] != null && data['type'] != 'delivery_offer') return;
+    final type = data['type']?.toString();
+    if (type != null &&
+        type != 'delivery_offer' &&
+        type != 'delivery_assigned') {
+      return;
+    }
     final orderId = data['order_id']?.toString();
     if (orderId == null || orderId.isEmpty) return;
 
@@ -29,7 +34,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     final order = DeliveryOrder(
       id: orderId,
       orderNumber: data['order_number']?.toString() ?? '',
-      status: 'placed',
+      status: type == 'delivery_assigned' ? 'preparing' : 'placed',
       paymentMethod: data['payment_method']?.toString() ?? 'cod',
       paymentStatus: 'pending',
       subtotal: total,
@@ -53,6 +58,14 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       latitude: double.tryParse(data['store_lat']?.toString() ?? ''),
       longitude: double.tryParse(data['store_lng']?.toString() ?? ''),
     );
+
+    if (type == 'delivery_assigned') {
+      await OfferAlertService.instance.showAssignedOrder(
+        order: order,
+        store: store,
+      );
+      return;
+    }
 
     await OfferAlertService.instance.showLockScreenOffer(
       order: order,
@@ -126,16 +139,24 @@ class PushService {
     };
 
     _foregroundSub = FirebaseMessaging.onMessage.listen((message) {
-      final orderId = _orderIdOf(message);
-      if (orderId == null) return;
+      final kind = _pushKindOf(message);
+      if (kind == null) return;
+      if (kind.type == 'delivery_assigned') {
+        unawaited(session.handleStoreAssignedPush(kind.orderId));
+        return;
+      }
       // App open → big Accept/Reject overlay + ringtone.
-      unawaited(session.handlePushOffer(orderId, forceShow: true));
+      unawaited(session.handlePushOffer(kind.orderId, forceShow: true));
     });
 
     _openedSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
-      final orderId = _orderIdOf(message);
-      if (orderId == null) return;
-      unawaited(session.handlePushOffer(orderId, forceShow: true));
+      final kind = _pushKindOf(message);
+      if (kind == null) return;
+      if (kind.type == 'delivery_assigned') {
+        unawaited(session.handleStoreAssignedPush(kind.orderId));
+        return;
+      }
+      unawaited(session.handlePushOffer(kind.orderId, forceShow: true));
     });
 
     unawaited(() async {
@@ -146,10 +167,14 @@ class PushService {
         return;
       }
       final initial = await _messaging.getInitialMessage();
-      final orderId = _orderIdOf(initial);
-      if (orderId == null) return;
+      final kind = _pushKindOf(initial);
+      if (kind == null) return;
       await Future<void>.delayed(const Duration(milliseconds: 700));
-      await session.handlePushOffer(orderId, forceShow: true);
+      if (kind.type == 'delivery_assigned') {
+        await session.handleStoreAssignedPush(kind.orderId);
+      } else {
+        await session.handlePushOffer(kind.orderId, forceShow: true);
+      }
     }());
   }
 
@@ -197,14 +222,18 @@ class PushService {
     }
   }
 
-  String? _orderIdOf(RemoteMessage? message) {
+  _PushKind? _pushKindOf(RemoteMessage? message) {
     if (message == null) return null;
     final data = message.data;
     final type = data['type']?.toString();
-    if (type != null && type != 'delivery_offer') return null;
+    if (type != null &&
+        type != 'delivery_offer' &&
+        type != 'delivery_assigned') {
+      return null;
+    }
     final id = data['order_id']?.toString();
     if (id == null || id.isEmpty) return null;
-    return id;
+    return _PushKind(type ?? 'delivery_offer', id);
   }
 
   Future<void> dispose() async {
@@ -212,4 +241,10 @@ class PushService {
     await _foregroundSub?.cancel();
     await _openedSub?.cancel();
   }
+}
+
+class _PushKind {
+  const _PushKind(this.type, this.orderId);
+  final String type;
+  final String orderId;
 }

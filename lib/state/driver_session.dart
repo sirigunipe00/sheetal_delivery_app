@@ -59,6 +59,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get isOnline => profile?.isOnline ?? false;
   bool get canGoOnline => profile?.canGoOnline ?? false;
+  /// True while a delivery is assigned / in progress (cannot go offline).
+  bool get hasActiveDelivery => active != null;
+  bool get canGoOffline => !hasActiveDelivery;
   bool get needsOnboardingCompletion =>
       profile != null && (profile!.isDraft || profile!.isRejected);
   bool get waitingForAdmin => profile?.isPendingReview ?? false;
@@ -393,6 +396,12 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     final current = profile;
     if (current == null || busy) return;
     error = null;
+    if (!online && hasActiveDelivery) {
+      error =
+          'Finish your current delivery before going offline.';
+      notifyListeners();
+      return;
+    }
     if (online) {
       if (!current.canGoOnline) {
         if (current.isPendingReview) {
@@ -584,6 +593,17 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       await dismissIncoming(orderId: event.orderId);
       return;
     }
+
+    // Store-assigned trips use payload `assigned:` → open (no Accept/Reject).
+    final assigned = await _repo.fetchOrder(event.orderId);
+    if (assigned != null &&
+        profile != null &&
+        assigned.driverId == profile!.id &&
+        !assigned.isFreshOffer) {
+      await handleStoreAssignedPush(event.orderId);
+      return;
+    }
+
     await handlePushOffer(event.orderId, forceShow: true);
     if (event.action == OfferNotifAction.accept) {
       final order = incoming?.id == event.orderId
@@ -596,6 +616,40 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
       }
     }
+  }
+
+  /// Store manually assigned this rider — refresh active trip (no offer UI).
+  Future<void> handleStoreAssignedPush(String orderId) async {
+    if (profile == null) return;
+
+    final order = await _repo.fetchOrder(orderId);
+    if (order == null || order.driverId != profile!.id) {
+      await _refreshActive();
+      notifyListeners();
+      return;
+    }
+
+    // Drop any pending offer overlay for this order.
+    if (incoming?.id == orderId) {
+      incoming = null;
+      _queue.removeWhere((o) => o.id == orderId);
+    }
+    available = available.where((o) => o.id != orderId).toList();
+    _notified.add(orderId);
+
+    active = order;
+    store ??= assignedStore ?? await _repo.fetchStore();
+    try {
+      await OfferAlertService.instance.stopForegroundRing();
+      await OfferAlertService.instance.cancelOfferNotification();
+      await OfferAlertService.instance.showAssignedOrder(
+        order: order,
+        store: store ?? assignedStore ?? DeliveryStore.fallback,
+      );
+    } catch (_) {}
+
+    pendingOpenActiveDelivery = true;
+    notifyListeners();
   }
 
   /// Consumed by Shell after accept so we open the in-app delivery screen once.

@@ -1,9 +1,9 @@
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_ringtone_player_plus/flutter_ringtone_player_plus.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 
@@ -19,17 +19,22 @@ class OfferNotifEvent {
 typedef OfferNotifHandler = Future<void> Function(OfferNotifEvent event);
 
 /// Lock-screen / background notifications + foreground ringing alert.
+///
+/// Uses the same `store_buzzer.wav` asset as the Store app so every delivery
+/// partner hears one consistent order-alert sound.
 class OfferAlertService {
   OfferAlertService._();
   static final OfferAlertService instance = OfferAlertService._();
 
   static const channelId = 'delivery_offers_alert';
   static const _notifId = 71001;
+  static const _buzzerAsset = 'sounds/store_buzzer.wav';
 
   final _plugin = FlutterLocalNotificationsPlugin();
-  final _ringtone = RingtonePlayer();
+  final AudioPlayer _buzzer = AudioPlayer();
   OfferNotifHandler? onEvent;
   bool _ready = false;
+  bool _audioReady = false;
   Timer? _ringTimer;
   bool _ringing = false;
   int _lastNotifId = _notifId;
@@ -67,9 +72,36 @@ class OfferAlertService {
           vibrationPattern: Int64List.fromList([0, 600, 400, 600, 400, 800]),
         ),
       );
+      await _prepareBuzzer();
       _ready = true;
     } catch (e) {
       debugPrint('[OfferAlert] init failed: $e');
+    }
+  }
+
+  Future<void> _prepareBuzzer() async {
+    if (_audioReady) return;
+    try {
+      await AudioPlayer.global.setAudioContext(
+        AudioContext(
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.playback,
+            options: {AVAudioSessionOptions.mixWithOthers},
+          ),
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            stayAwake: true,
+            contentType: AndroidContentType.sonification,
+            usageType: AndroidUsageType.alarm,
+            audioFocus: AndroidAudioFocus.gain,
+          ),
+        ),
+      );
+      await _buzzer.setReleaseMode(ReleaseMode.loop);
+      await _buzzer.setVolume(1);
+      _audioReady = true;
+    } catch (e) {
+      debugPrint('[OfferAlert] buzzer prepare failed: $e');
     }
   }
 
@@ -175,16 +207,86 @@ class OfferAlertService {
     await _plugin.cancel(_notifId);
   }
 
-  /// Foreground: loop ringtone until accept/reject.
+  /// Store manually assigned this rider — inform (no Accept/Reject).
+  Future<void> showAssignedOrder({
+    required DeliveryOrder order,
+    required DeliveryStore store,
+  }) async {
+    if (!_ready) await init();
+    final amount = order.total.round();
+    final customer = order.customerName.trim().isEmpty
+        ? 'Customer'
+        : order.customerName.trim();
+    final number = order.orderNumber.trim().isEmpty
+        ? ''
+        : '#${order.orderNumber.trim()}';
+    final title = number.isEmpty
+        ? 'Order assigned to you'
+        : 'Order $number assigned to you';
+    final body = [
+      'Pickup: ${store.name}',
+      'Drop: $customer',
+      if (order.address.isNotEmpty) order.address,
+      if (amount > 0) 'Amount: ₹$amount · ${order.paymentLabel}',
+      'Open the app and head to the store.',
+    ].join('\n');
+
+    final android = AndroidNotificationDetails(
+      channelId,
+      'Delivery offers (alert)',
+      channelDescription: 'Loud alerts for new nearby delivery requests',
+      importance: Importance.max,
+      priority: Priority.max,
+      category: AndroidNotificationCategory.message,
+      fullScreenIntent: true,
+      visibility: NotificationVisibility.public,
+      playSound: true,
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList([0, 600, 400, 600]),
+      audioAttributesUsage: AudioAttributesUsage.notification,
+      ticker: 'Order assigned',
+      onlyAlertOnce: true,
+      styleInformation: BigTextStyleInformation(
+        body,
+        contentTitle: title,
+        summaryText: number.isEmpty ? null : number,
+      ),
+    );
+
+    final notifId = (order.id.hashCode & 0x7fffffff);
+    _lastNotifId = notifId == 0 ? _notifId : notifId;
+    await _plugin.cancel(_notifId);
+    await _plugin.cancel(_lastNotifId);
+    await _plugin.show(
+      _lastNotifId,
+      title,
+      body,
+      NotificationDetails(
+        android: android,
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+          interruptionLevel: InterruptionLevel.timeSensitive,
+        ),
+      ),
+      payload: 'assigned:${order.id}',
+    );
+  }
+
+  /// Foreground: loop the shared store buzzer until accept/reject.
   Future<void> startForegroundRing() async {
     if (_ringing) return;
     _ringing = true;
+    await HapticFeedback.heavyImpact();
     try {
-      await _ringtone.playAlarm(
-        volume: 1,
-        looping: true,
-      );
-    } catch (_) {
+      await _prepareBuzzer();
+      await _buzzer.stop();
+      await _buzzer.setReleaseMode(ReleaseMode.loop);
+      await _buzzer.setVolume(1);
+      await _buzzer.play(AssetSource(_buzzerAsset));
+    } catch (e) {
+      debugPrint('[OfferAlert] buzzer play failed: $e');
       _ringTimer?.cancel();
       _ringTimer = Timer.periodic(const Duration(seconds: 2), (_) {
         SystemSound.play(SystemSoundType.alert);
@@ -198,7 +300,7 @@ class OfferAlertService {
     _ringTimer?.cancel();
     _ringTimer = null;
     try {
-      await _ringtone.stop();
+      await _buzzer.stop();
     } catch (_) {}
   }
 
@@ -211,10 +313,21 @@ class OfferAlertService {
   static OfferNotifEvent? _eventFrom(NotificationResponse? response) {
     if (response == null) return null;
     final payload = response.payload ?? '';
-    final orderId = payload.startsWith('offer:')
-        ? payload.substring(6)
-        : (payload.isEmpty ? null : payload);
+    String? orderId;
+    var assigned = false;
+    if (payload.startsWith('offer:')) {
+      orderId = payload.substring(6);
+    } else if (payload.startsWith('assigned:')) {
+      orderId = payload.substring(9);
+      assigned = true;
+    } else if (payload.isNotEmpty) {
+      orderId = payload;
+    }
     if (orderId == null || orderId.isEmpty) return null;
+    // Store assignment has no Accept/Reject — always open active trip.
+    if (assigned) {
+      return OfferNotifEvent(orderId, OfferNotifAction.open);
+    }
     final actionId = response.actionId;
     if (actionId == 'accept') {
       return OfferNotifEvent(orderId, OfferNotifAction.accept);

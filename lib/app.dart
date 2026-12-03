@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/app_theme.dart';
 import 'package:sheetal_driver_app/screens/auth_screen.dart';
 import 'package:sheetal_driver_app/screens/shell_screen.dart';
@@ -26,7 +27,7 @@ class SheetalDriverApp extends StatelessWidget {
         theme: AppTheme.light(),
         builder: (context, child) => DecoratedBox(
           decoration: const BoxDecoration(gradient: AppColors.pageGradient),
-          child: child ?? const SizedBox.shrink(),
+          child: AppResponsive.wrapApp(context, child),
         ),
         home: const RootScreen(),
       ),

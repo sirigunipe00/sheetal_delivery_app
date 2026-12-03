@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/format.dart';
-import 'package:sheetal_driver_app/screens/order_detail_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 
 class HistoryScreen extends StatelessWidget {
@@ -81,102 +80,88 @@ class HistoryScreen extends StatelessWidget {
                       final earning = session.earningForOrder(order);
                       final deliveredAt = order.updatedAt ?? order.createdAt;
 
-                      return Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                        child: InkWell(
+                      return Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
                           borderRadius: BorderRadius.circular(18),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => OrderDetailScreen(order: order),
+                          border: Border.all(
+                            color: const Color(0xFFF0E4EC),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: const Color(0xFFF0E4EC),
+                              child: const Icon(
+                                Icons.check_circle_rounded,
+                                color: Color(0xFF16A34A),
+                                size: 22,
                               ),
                             ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFECFDF5),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: const Icon(
-                                    Icons.check_circle_rounded,
-                                    color: Color(0xFF16A34A),
-                                    size: 22,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
                                     children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${order.customerName} · ${order.shortNumber}',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 15,
-                                                color: Color(0xFF1E1330),
-                                              ),
-                                            ),
-                                          ),
-                                          Text(
-                                            rupees(earning),
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 16,
-                                              color: Color(0xFF16A34A),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (order.address.isNotEmpty) ...[
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          order.address,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
+                                      Expanded(
+                                        child: Text(
+                                          '${order.customerName} · ${order.shortNumber}',
                                           style: const TextStyle(
-                                            fontSize: 13,
-                                            color: Color(0xFF5A4E69),
-                                            height: 1.3,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15,
+                                            color: Color(0xFF1E1330),
                                           ),
                                         ),
-                                      ],
-                                      const SizedBox(height: 5),
+                                      ),
                                       Text(
-                                        [
-                                          order.itemSummary,
-                                          if (kmText != null) '$kmText · ₹10/km',
-                                          formatWhen(deliveredAt),
-                                        ].join(' · '),
+                                        rupees(earning),
                                         style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.muted,
-                                          height: 1.3,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 16,
+                                          color: Color(0xFF16A34A),
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                              ],
+                                  if (order.address.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      order.address,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        color: Color(0xFF5A4E69),
+                                        height: 1.3,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    [
+                                      order.itemSummary,
+                                      if (kmText != null) '$kmText · ₹10/km',
+                                      formatWhen(deliveredAt),
+                                    ].join(' · '),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.muted,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       );
                     },

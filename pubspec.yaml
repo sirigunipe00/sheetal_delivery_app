@@ -20,8 +20,9 @@ dependencies:
   firebase_messaging: ^16.1.0
   image_picker: ^1.2.0
   flutter_local_notifications: ^19.4.0
-  flutter_ringtone_player_plus: ^1.0.0
   flutter_launcher_icons: ^0.14.4
+  http: ^1.6.0
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:
@@ -32,6 +33,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/sounds/
   fonts:
     - family: DM Sans
       fonts:

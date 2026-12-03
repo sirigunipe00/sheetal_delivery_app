@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
@@ -63,6 +64,7 @@ class _ShellScreenState extends State<ShellScreen> {
   @override
   Widget build(BuildContext context) {
     final session = DriverScope.of(context);
+    final rp = AppResponsive.of(context);
     final pages = const [
       HomeScreen(),
       HistoryScreen(),
@@ -75,6 +77,7 @@ class _ShellScreenState extends State<ShellScreen> {
           Scaffold(
             body: pages[_index],
             bottomNavigationBar: NavigationBar(
+              height: rp.isShort ? 64 : 72,
               selectedIndex: _index,
               onDestinationSelected: (index) => setState(() => _index = index),
               destinations: const [

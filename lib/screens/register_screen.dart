@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/format.dart';
+import 'package:sheetal_driver_app/core/indian_validators.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
@@ -24,7 +25,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _phone = TextEditingController();
   final _vehicleNumber = TextEditingController();
   final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
   bool _hidePassword = true;
+  bool _hideConfirmPassword = true;
 
   // Step 2 controllers
   final _licenceNumber = TextEditingController();
@@ -89,6 +92,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _phone.dispose();
     _vehicleNumber.dispose();
     _password.dispose();
+    _confirmPassword.dispose();
     _licenceNumber.dispose();
     _panNumber.dispose();
     super.dispose();
@@ -98,8 +102,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final name = _name.text.trim();
     final email = _email.text.trim();
     final phone = _phone.text.replaceAll(RegExp(r'[^0-9]'), '');
-    final vehicle = _vehicleNumber.text.trim();
     final pass = _password.text;
+    final confirm = _confirmPassword.text;
 
     String? err;
     if (name.length < 2) {
@@ -110,10 +114,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
       err = 'Enter a valid 10-digit mobile number.';
     } else if (_selectedWarehouseId == null || _selectedWarehouseId!.isEmpty) {
       err = 'Please select your assigned store.';
-    } else if (vehicle.length < 4) {
-      err = 'Enter your vehicle number (e.g. TS45789).';
-    } else if (pass.length < 6) {
+    } else {
+      err = IndianValidators.vehicleError(_vehicleNumber.text);
+    }
+    if (err == null && pass.length < 6) {
       err = 'Password must be at least 6 characters.';
+    } else if (err == null && confirm.isEmpty) {
+      err = 'Confirm your password.';
+    } else if (err == null && pass != confirm) {
+      err = 'Passwords do not match.';
     }
 
     if (err != null) {
@@ -210,12 +219,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final dlNumber = _licenceNumber.text.trim();
     final panNumber = _panNumber.text.trim().toUpperCase();
 
-    String? err;
-    if (dlNumber.length < 5) {
-      err = 'Enter your Driving Licence number.';
-    } else if (panNumber.length < 5) {
-      err = 'Enter your PAN Card number.';
-    } else {
+    String? err = IndianValidators.licenceError(dlNumber) ??
+        IndianValidators.panError(panNumber);
+    if (err == null) {
       for (final slot in _docSlots) {
         if ((_docPaths[slot.type] ?? '').isEmpty) {
           err = 'Please upload your ${slot.title}.';
@@ -237,10 +243,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
       ..email = _email.text.trim()
       ..phone = _phone.text.replaceAll(RegExp(r'[^0-9]'), '')
       ..warehouseId = _selectedWarehouseId
-      ..vehicleNumber = _vehicleNumber.text.trim().toUpperCase()
+      ..vehicleNumber = IndianValidators.compact(_vehicleNumber.text)
       ..password = _password.text
-      ..licenceNumber = dlNumber.toUpperCase()
-      ..panNumber = panNumber;
+      ..licenceNumber = IndianValidators.compact(dlNumber)
+      ..panNumber = IndianValidators.compact(panNumber);
     draft.documentPaths.addAll(_docPaths);
 
     try {
@@ -399,9 +405,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
         const _FieldLabel('Vehicle Number'),
         _InputBox(
           controller: _vehicleNumber,
-          hintText: 'TS45789',
+          hintText: 'TS09AB1234',
           textCapitalization: TextCapitalization.characters,
-          inputFormatters: [_UpperCaseTextFormatter()],
+          inputFormatters: [
+            _UpperCaseTextFormatter(),
+            FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\s\-]')),
+            LengthLimitingTextInputFormatter(14),
+          ],
         ),
         const SizedBox(height: 14),
 
@@ -414,6 +424,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
             onPressed: () => setState(() => _hidePassword = !_hidePassword),
             icon: Icon(
               _hidePassword
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              color: const Color(0xFF8C7A96),
+              size: 20,
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        const _FieldLabel('Confirm Password'),
+        _InputBox(
+          controller: _confirmPassword,
+          hintText: 'Re-enter password',
+          obscureText: _hideConfirmPassword,
+          suffixIcon: IconButton(
+            onPressed: () =>
+                setState(() => _hideConfirmPassword = !_hideConfirmPassword),
+            icon: Icon(
+              _hideConfirmPassword
                   ? Icons.visibility_outlined
                   : Icons.visibility_off_outlined,
               color: const Color(0xFF8C7A96),
@@ -463,18 +492,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
         const _FieldLabel('Driving Licence Number'),
         _InputBox(
           controller: _licenceNumber,
-          hintText: 'E.G. TS09 20210012345',
+          hintText: 'TS09 20110012345',
           textCapitalization: TextCapitalization.characters,
-          inputFormatters: [_UpperCaseTextFormatter()],
+          inputFormatters: [
+            _UpperCaseTextFormatter(),
+            FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\s\-/]')),
+            LengthLimitingTextInputFormatter(20),
+          ],
         ),
         const SizedBox(height: 14),
 
         const _FieldLabel('PAN Card Number'),
         _InputBox(
           controller: _panNumber,
-          hintText: 'E.G. ABCDE1234F',
+          hintText: 'ABCDE1234F',
           textCapitalization: TextCapitalization.characters,
-          inputFormatters: [_UpperCaseTextFormatter()],
+          inputFormatters: [
+            _UpperCaseTextFormatter(),
+            FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
+            LengthLimitingTextInputFormatter(10),
+          ],
         ),
         const SizedBox(height: 16),
 

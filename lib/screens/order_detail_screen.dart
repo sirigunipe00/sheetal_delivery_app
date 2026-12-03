@@ -348,16 +348,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               ],
             ),
           ),
-          // After pickup (out_for_delivery), partner cannot cancel / release.
-          if (mine && order.status == 'preparing') ...[
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: session.acting
-                  ? null
-                  : () => _run(() => session.release(order), popOnSuccess: true),
-              child: const Text('Release order back to other partners'),
-            ),
-          ],
         ],
       ),
       bottomNavigationBar: bottomLabel == null
