@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sheetal_driver_app/app.dart';
+import 'package:sheetal_driver_app/core/auth_redirect.dart';
 import 'package:sheetal_driver_app/core/supabase_config.dart';
 import 'package:sheetal_driver_app/firebase_options.dart';
 import 'package:sheetal_driver_app/services/offer_alert_service.dart';
@@ -38,6 +39,9 @@ Future<void> _bootstrap(DriverSession session) async {
     await Supabase.initialize(
       url: SupabaseConfig.url,
       publishableKey: SupabaseConfig.anonKey,
+      authOptions: const FlutterAuthClientOptions(
+        authFlowType: AuthFlowType.pkce,
+      ),
     );
   } catch (error) {
     session.failBoot(error);
@@ -45,5 +49,15 @@ Future<void> _bootstrap(DriverSession session) async {
   }
 
   PushService.instance.attach(session);
+
+  // Catch password-recovery deep links as early as possible (cold start).
+  Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+    if (data.event == AuthChangeEvent.passwordRecovery &&
+        PasswordRecoveryGate.shouldOpenReset) {
+      PasswordRecoveryGate.activate();
+      session.refreshUi();
+    }
+  });
+
   await session.restore();
 }

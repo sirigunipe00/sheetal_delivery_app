@@ -1,30 +1,104 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/auth_redirect.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/screens/register_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 import 'package:sheetal_driver_app/widgets/sheetal_mart_logo.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+enum AuthMode { signIn, forgotPassword, resetPassword }
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key});
+  const AuthScreen({
+    super.key,
+    this.initialMode = AuthMode.signIn,
+  });
+
+  final AuthMode initialMode;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
 class _AuthScreenState extends State<AuthScreen> {
+  late AuthMode _mode;
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
   bool _hidePassword = true;
+  bool _hideConfirmPassword = true;
+  bool _localBusy = false;
   String? _error;
+  String? _info;
+  StreamSubscription<AuthState>? _authSub;
+
+  bool get _isForgot => _mode == AuthMode.forgotPassword;
+  bool get _isReset => _mode == AuthMode.resetPassword;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.initialMode;
+    if (_isReset) {
+      _info = 'Choose a new password for your partner account.';
+    }
+    try {
+      _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+        if (!mounted) return;
+        if (data.event == AuthChangeEvent.passwordRecovery &&
+            PasswordRecoveryGate.shouldOpenReset) {
+          PasswordRecoveryGate.activate();
+          setState(() {
+            _mode = AuthMode.resetPassword;
+            _error = null;
+            _info = 'Choose a new password for your partner account.';
+            _password.clear();
+            _confirmPassword.clear();
+          });
+        }
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
+    _authSub?.cancel();
     _email.dispose();
     _password.dispose();
+    _confirmPassword.dispose();
     super.dispose();
+  }
+
+  void _setMode(AuthMode mode) {
+    setState(() {
+      _mode = mode;
+      _error = null;
+      _info = null;
+      if (mode != AuthMode.resetPassword) {
+        _password.clear();
+        _confirmPassword.clear();
+      }
+    });
+  }
+
+  bool _validEmail(String email) =>
+      email.contains('@') && email.contains('.') && email.length >= 5;
+
+  Future<void> _submit() async {
+    if (_isForgot) {
+      await _sendResetEmail();
+      return;
+    }
+    if (_isReset) {
+      await _saveNewPassword();
+      return;
+    }
+    await _login();
   }
 
   Future<void> _login() async {
@@ -37,20 +111,144 @@ class _AuthScreenState extends State<AuthScreen> {
     } else if (password.length < 6) {
       error = 'Password must be at least 6 characters.';
     }
-    setState(() => _error = error);
+    setState(() {
+      _error = error;
+      _info = null;
+    });
     if (error != null) return;
 
     try {
       await DriverScope.of(context).login(email: email, password: password);
+      PasswordRecoveryGate.markHandled();
     } catch (failure) {
       if (!mounted) return;
       setState(() => _error = explainError(failure));
     }
   }
 
+  Future<void> _sendResetEmail() async {
+    final email = _email.text.trim();
+    if (!_validEmail(email)) {
+      setState(() {
+        _error = 'Please enter a valid email address.';
+        _info = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _localBusy = true;
+      _error = null;
+      _info = null;
+    });
+
+    try {
+      PasswordRecoveryGate.clear();
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        email,
+        redirectTo: AuthRedirect.url,
+      );
+      if (!mounted) return;
+      setState(() {
+        _info =
+            'If an account exists for $email, we sent a reset link. '
+            'Open that email on this phone to set a new password.';
+      });
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } finally {
+      if (mounted) setState(() => _localBusy = false);
+    }
+  }
+
+  Future<void> _saveNewPassword() async {
+    final password = _password.text;
+    final confirm = _confirmPassword.text;
+    if (password.length < 6) {
+      setState(() {
+        _error = 'Password must be at least 6 characters.';
+        _info = null;
+      });
+      return;
+    }
+    if (password != confirm) {
+      setState(() {
+        _error = 'Passwords do not match.';
+        _info = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _localBusy = true;
+      _error = null;
+      _info = null;
+    });
+
+    try {
+      await Supabase.instance.client.auth.updateUser(
+        UserAttributes(password: password),
+      );
+      if (!mounted) return;
+      final session = DriverScope.of(context);
+      final messenger = ScaffoldMessenger.of(context);
+      await session.endPasswordRecovery();
+
+      if (!mounted) return;
+      _password.clear();
+      _confirmPassword.clear();
+      setState(() {
+        _mode = AuthMode.signIn;
+        _localBusy = false;
+        _info =
+            'Password updated. Sign in with your email and new password.';
+      });
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Password updated. Please sign in.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } finally {
+      if (mounted) setState(() => _localBusy = false);
+    }
+  }
+
+  String get _title => switch (_mode) {
+        AuthMode.forgotPassword => 'Forgot password',
+        AuthMode.resetPassword => 'Set new password',
+        AuthMode.signIn => 'Partner Sign In',
+      };
+
+  String get _subtitle => switch (_mode) {
+        AuthMode.forgotPassword =>
+          'We will email a reset link. Open it on this phone.',
+        AuthMode.resetPassword =>
+          'Enter a new password for your partner account',
+        AuthMode.signIn => 'Enter your registered email and password',
+      };
+
+  String get _buttonLabel => switch (_mode) {
+        AuthMode.forgotPassword => 'Send reset link',
+        AuthMode.resetPassword => 'Save new password',
+        AuthMode.signIn => 'Log In',
+      };
+
   @override
   Widget build(BuildContext context) {
     final session = DriverScope.of(context);
+    final busy = session.busy || _localBusy;
     final topPad = MediaQuery.paddingOf(context).top;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -60,7 +258,6 @@ class _AuthScreenState extends State<AuthScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // Bottom layered pink/purple decorative waves.
             const Positioned(
               left: 0,
               right: 0,
@@ -70,13 +267,10 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: CustomPaint(painter: _BottomWavesPainter()),
               ),
             ),
-
-            // Scrollable hero + overlapping sign-in card.
             SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
               child: Column(
                 children: [
-                  // Curved magenta hero header with 3D delivery partner artwork.
                   Stack(
                     clipBehavior: Clip.none,
                     children: [
@@ -99,7 +293,6 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                           child: Stack(
                             children: [
-                              // Soft translucent circular highlight behind the rider.
                               Positioned(
                                 top: topPad - 20,
                                 right: -30,
@@ -112,8 +305,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                   ),
                                 ),
                               ),
-
-                              // 3D delivery partner scooter artwork on the right.
                               Positioned(
                                 right: 0,
                                 top: topPad + 36,
@@ -127,8 +318,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                   errorBuilder: (_, _, _) => const SizedBox(),
                                 ),
                               ),
-
-                              // Left brand lockup + welcome copy.
                               Positioned(
                                 left: 22,
                                 top: topPad + 16,
@@ -226,8 +415,6 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ],
                   ),
-
-                  // Elevated Partner Sign In Card overlapping the wave slightly.
                   Transform.translate(
                     offset: const Offset(0, -24),
                     child: Padding(
@@ -248,9 +435,9 @@ class _AuthScreenState extends State<AuthScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Text(
-                              'Partner Sign In',
-                              style: TextStyle(
+                            Text(
+                              _title,
+                              style: const TextStyle(
                                 fontSize: 23,
                                 fontWeight: FontWeight.w800,
                                 color: AppColors.plum,
@@ -258,80 +445,99 @@ class _AuthScreenState extends State<AuthScreen> {
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              'Enter your registered email and password',
-                              style: TextStyle(
+                            Text(
+                              _subtitle,
+                              style: const TextStyle(
                                 color: AppColors.muted,
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                             const SizedBox(height: 22),
-                            _AuthInputField(
-                              controller: _email,
-                              hintText: 'Email address',
-                              icon: Icons.mail_outline_rounded,
-                              keyboardType: TextInputType.emailAddress,
-                              textInputAction: TextInputAction.next,
-                            ),
-                            const SizedBox(height: 14),
-                            _AuthInputField(
-                              controller: _password,
-                              hintText: 'Password',
-                              icon: Icons.lock_outline_rounded,
-                              obscure: _hidePassword,
-                              textInputAction: TextInputAction.done,
-                              onSubmitted: (_) => _login(),
-                              suffix: IconButton(
-                                onPressed: () => setState(
-                                  () => _hidePassword = !_hidePassword,
-                                ),
-                                icon: Icon(
-                                  _hidePassword
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                  color: AppColors.plum.withValues(alpha: 0.72),
-                                  size: 22,
+                            if (!_isReset) ...[
+                              _AuthInputField(
+                                controller: _email,
+                                hintText: 'Email address',
+                                icon: Icons.mail_outline_rounded,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: _isForgot
+                                    ? TextInputAction.done
+                                    : TextInputAction.next,
+                                onSubmitted:
+                                    _isForgot ? (_) => _submit() : null,
+                              ),
+                              const SizedBox(height: 14),
+                            ],
+                            if (!_isForgot) ...[
+                              _AuthInputField(
+                                controller: _password,
+                                hintText: _isReset ? 'New password' : 'Password',
+                                icon: Icons.lock_outline_rounded,
+                                obscure: _hidePassword,
+                                textInputAction: _isReset
+                                    ? TextInputAction.next
+                                    : TextInputAction.done,
+                                onSubmitted: _isReset ? null : (_) => _submit(),
+                                suffix: IconButton(
+                                  onPressed: () => setState(
+                                    () => _hidePassword = !_hidePassword,
+                                  ),
+                                  icon: Icon(
+                                    _hidePassword
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color:
+                                        AppColors.plum.withValues(alpha: 0.72),
+                                    size: 22,
+                                  ),
                                 ),
                               ),
-                            ),
-                            // const SizedBox(height: 10),
-                            // Align(
-                            //   alignment: Alignment.centerRight,
-                            //   child: GestureDetector(
-                            //     onTap: _showForgotPasswordDialog,
-                            //     child: Column(
-                            //       crossAxisAlignment: CrossAxisAlignment.end,
-                            //       children: [
-                            //         const Text(
-                            //           'Forgot Password?',
-                            //           style: TextStyle(
-                            //             color: Color(0xFFC91E7C),
-                            //             fontWeight: FontWeight.w700,
-                            //             fontSize: 13,
-                            //           ),
-                            //         ),
-                            //         const SizedBox(height: 2),
-                            //         Container(
-                            //           width: 96,
-                            //           height: 1.5,
-                            //           decoration: BoxDecoration(
-                            //             gradient: LinearGradient(
-                            //               colors: [
-                            //                 const Color(0xFFEC5BB0)
-                            //                     .withValues(alpha: 0.2),
-                            //                 const Color(0xFFC91E7C)
-                            //                     .withValues(alpha: 0.65),
-                            //                 const Color(0xFFEC5BB0)
-                            //                     .withValues(alpha: 0.2),
-                            //               ],
-                            //             ),
-                            //           ),
-                            //         ),
-                            //       ],
-                            //     ),
-                            //   ),
-                            // ),
+                              if (_isReset) ...[
+                                const SizedBox(height: 14),
+                                _AuthInputField(
+                                  controller: _confirmPassword,
+                                  hintText: 'Confirm new password',
+                                  icon: Icons.lock_outline_rounded,
+                                  obscure: _hideConfirmPassword,
+                                  textInputAction: TextInputAction.done,
+                                  onSubmitted: (_) => _submit(),
+                                  suffix: IconButton(
+                                    onPressed: () => setState(
+                                      () => _hideConfirmPassword =
+                                          !_hideConfirmPassword,
+                                    ),
+                                    icon: Icon(
+                                      _hideConfirmPassword
+                                          ? Icons.visibility_off_outlined
+                                          : Icons.visibility_outlined,
+                                      color: AppColors.plum
+                                          .withValues(alpha: 0.72),
+                                      size: 22,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                            if (!_isForgot && !_isReset) ...[
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () =>
+                                          _setMode(AuthMode.forgotPassword),
+                                  child: const Text(
+                                    'Forgot password?',
+                                    style: TextStyle(
+                                      color: Color(0xFFC91E7C),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                             if (_error != null) ...[
                               const SizedBox(height: 10),
                               Text(
@@ -344,9 +550,19 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               ),
                             ],
+                            if (_info != null) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                _info!,
+                                style: const TextStyle(
+                                  color: Color(0xFF2E7D32),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 20),
-
-                            // Primary gradient pill CTA: "Log In >"
                             Container(
                               height: 54,
                               decoration: BoxDecoration(
@@ -374,76 +590,100 @@ class _AuthScreenState extends State<AuthScreen> {
                                 borderRadius: BorderRadius.circular(28),
                                 child: InkWell(
                                   borderRadius: BorderRadius.circular(28),
-                                  onTap: session.busy ? null : _login,
+                                  onTap: busy ? null : _submit,
                                   child: Center(
-                                    child: session.busy
+                                    child: busy
                                         ? const DeliveryLoader.compact()
-                                        : const Row(
+                                        : Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
                                               Text(
-                                                'Log In',
-                                                style: TextStyle(
+                                                _buttonLabel,
+                                                style: const TextStyle(
                                                   color: Colors.white,
                                                   fontSize: 16.5,
                                                   fontWeight: FontWeight.w800,
                                                 ),
                                               ),
-                                              SizedBox(width: 6),
-                                              Icon(
-                                                Icons.chevron_right_rounded,
-                                                color: Colors.white,
-                                                size: 22,
-                                              ),
+                                              if (!_isForgot && !_isReset) ...[
+                                                const SizedBox(width: 6),
+                                                const Icon(
+                                                  Icons.chevron_right_rounded,
+                                                  color: Colors.white,
+                                                  size: 22,
+                                                ),
+                                              ],
                                             ],
                                           ),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 14),
-
-                            // Secondary outlined pill CTA: "Register as Delivery Partner"
-                            SizedBox(
-                              height: 54,
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => const RegisterScreen(),
-                                    ),
-                                  );
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFFC91E7C),
-                                  side: const BorderSide(
-                                    color: Color(0xFFD84B96),
-                                    width: 1.4,
+                            if (_isForgot || _isReset) ...[
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        if (_isReset) {
+                                          await DriverScope.of(context)
+                                              .endPasswordRecovery();
+                                        }
+                                        if (!mounted) return;
+                                        _setMode(AuthMode.signIn);
+                                      },
+                                child: const Text(
+                                  'Back to Sign In',
+                                  style: TextStyle(
+                                    color: Color(0xFFC91E7C),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
                                   ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(28),
-                                  ),
-                                ),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.person_add_alt_1_outlined,
-                                      size: 20,
-                                      color: Color(0xFFC91E7C),
-                                    ),
-                                    SizedBox(width: 8),
-                                    Text(
-                                      'Register as Delivery Partner',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                      ),
-                                    ),
-                                  ],
                                 ),
                               ),
-                            ),
+                            ] else ...[
+                              const SizedBox(height: 14),
+                              SizedBox(
+                                height: 54,
+                                child: OutlinedButton(
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => const RegisterScreen(),
+                                      ),
+                                    );
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFC91E7C),
+                                    side: const BorderSide(
+                                      color: Color(0xFFD84B96),
+                                      width: 1.4,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(28),
+                                    ),
+                                  ),
+                                  child: const Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.person_add_alt_1_outlined,
+                                        size: 20,
+                                        color: Color(0xFFC91E7C),
+                                      ),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Register as Delivery Partner',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -530,7 +770,6 @@ class _AuthInputField extends StatelessWidget {
   }
 }
 
-/// Smooth organic double-wave curve along the bottom edge of the hero header.
 class _HeroWaveClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size size) {
@@ -549,7 +788,6 @@ class _HeroWaveClipper extends CustomClipper<Path> {
   bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
 }
 
-/// Layered translucent pink/purple waves anchored at the bottom of the screen.
 class _BottomWavesPainter extends CustomPainter {
   const _BottomWavesPainter();
 
@@ -558,7 +796,6 @@ class _BottomWavesPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
-    // Back soft-pink wave
     final backPath = Path()
       ..moveTo(0, h * 0.52)
       ..quadraticBezierTo(w * 0.28, h * 0.20, w * 0.62, h * 0.48)
@@ -571,7 +808,6 @@ class _BottomWavesPainter extends CustomPainter {
       Paint()..color = const Color(0xFFF6A8D6).withValues(alpha: 0.42),
     );
 
-    // Front vibrant magenta-pink wave rising on the right
     final frontPath = Path()
       ..moveTo(0, h * 0.72)
       ..quadraticBezierTo(w * 0.30, h * 0.92, w * 0.62, h * 0.55)

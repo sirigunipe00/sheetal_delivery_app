@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/app_theme.dart';
+import 'package:sheetal_driver_app/core/auth_redirect.dart';
 import 'package:sheetal_driver_app/screens/auth_screen.dart';
 import 'package:sheetal_driver_app/screens/shell_screen.dart';
 import 'package:sheetal_driver_app/screens/splash_screen.dart';
@@ -11,16 +12,61 @@ import 'package:sheetal_driver_app/screens/verification_status_screen.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-class SheetalDriverApp extends StatelessWidget {
+class SheetalDriverApp extends StatefulWidget {
   const SheetalDriverApp({super.key, required this.session});
 
   final DriverSession session;
 
   @override
+  State<SheetalDriverApp> createState() => _SheetalDriverAppState();
+}
+
+class _SheetalDriverAppState extends State<SheetalDriverApp> {
+  StreamSubscription<AuthState>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_onSessionChanged);
+    _attachAuthListener();
+  }
+
+  void _onSessionChanged() {
+    // Supabase may finish initializing after first frame — attach then.
+    if (_authSub == null) {
+      _attachAuthListener();
+    }
+  }
+
+  void _attachAuthListener() {
+    if (_authSub != null) return;
+    try {
+      _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+        if (data.event == AuthChangeEvent.passwordRecovery &&
+            PasswordRecoveryGate.shouldOpenReset) {
+          PasswordRecoveryGate.activate();
+          // Force RootScreen to rebuild onto the reset password UI.
+          widget.session.refreshUi();
+        }
+      });
+    } catch (_) {
+      // Supabase not ready yet; retry when session notifies after boot.
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSessionChanged);
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return DriverScope(
-      session: session,
+      session: widget.session,
       child: MaterialApp(
         title: 'Sheetal DeliveryPartner',
         debugShowCheckedModeBanner: false,
@@ -70,6 +116,12 @@ class _RootScreenState extends State<RootScreen> {
     final Widget screen;
     if (session.booting || !_minSplashElapsed) {
       screen = const SplashScreen(key: ValueKey('splash'));
+    } else if (PasswordRecoveryGate.isActive) {
+      // Recovery deep-link creates a temporary session — keep reset UI on top.
+      screen = const AuthScreen(
+        key: ValueKey('auth-reset'),
+        initialMode: AuthMode.resetPassword,
+      );
     } else if (session.userId == null) {
       screen = const AuthScreen(key: ValueKey('auth'));
     } else if (session.profile == null) {

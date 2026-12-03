@@ -81,125 +81,134 @@ class _SplashScreenState extends State<SplashScreen>
                     horizontal: 28,
                     vertical: 24,
                   ),
-                  child: Column(
-                    children: [
-                      const Spacer(flex: 2),
-                      FadeTransition(
-                        opacity: _fade,
-                        child: SlideTransition(
-                          position: _slide,
-                          child: ScaleTransition(
-                            scale: _scale,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // Brand emblem with delivery partner artwork.
-                                Container(
-                                  width: 144,
-                                  height: 144,
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(36),
-                                    color: Colors.white.withValues(alpha: 0.20),
-                                    border: Border.all(
+                  child: SizedBox.expand(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Spacer(flex: 2),
+                        FadeTransition(
+                          opacity: _fade,
+                          child: SlideTransition(
+                            position: _slide,
+                            child: ScaleTransition(
+                              scale: _scale,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 144,
+                                    height: 144,
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(36),
                                       color:
-                                          Colors.white.withValues(alpha: 0.42),
-                                      width: 1.5,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: AppColors.plum
-                                            .withValues(alpha: 0.30),
-                                        blurRadius: 32,
-                                        offset: const Offset(0, 14),
+                                          Colors.white.withValues(alpha: 0.20),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.42),
+                                        width: 1.5,
                                       ),
-                                    ],
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppColors.plum
+                                              .withValues(alpha: 0.30),
+                                          blurRadius: 32,
+                                          offset: const Offset(0, 14),
+                                        ),
+                                      ],
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(30),
+                                      child: Image.asset(
+                                        SheetalMartLogo.asset,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) => Container(
+                                          color: AppColors.primary,
+                                          alignment: Alignment.center,
+                                          child: const Icon(
+                                            Icons.two_wheeler_rounded,
+                                            color: Colors.white,
+                                            size: 68,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(30),
-                                    child: Image.asset(
-                                      SheetalMartLogo.asset,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => Container(
-                                        color: AppColors.primary,
-                                        alignment: Alignment.center,
-                                        child: const Icon(
+                                  const SizedBox(height: 24),
+                                  const Text(
+                                    'Sheetal Mart',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 32,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 7,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.plum
+                                          .withValues(alpha: 0.42),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.28),
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
                                           Icons.two_wheeler_rounded,
                                           color: Colors.white,
-                                          size: 68,
+                                          size: 18,
                                         ),
-                                      ),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'DELIVERY PARTNER',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 1.4,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 24),
-                                const Text(
-                                  'Sheetal Mart',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 32,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.plum
-                                        .withValues(alpha: 0.42),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    'Fast • Fresh • On-Time Deliveries',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
                                       color:
-                                          Colors.white.withValues(alpha: 0.28),
+                                          Colors.white.withValues(alpha: 0.88),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.two_wheeler_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                      SizedBox(width: 8),
-                                      Text(
-                                        'DELIVERY PARTNER',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 1.4,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Text(
-                                  'Fast • Fresh • On-Time Deliveries',
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.88),
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const Spacer(flex: 2),
-                      const DeliveryLoader(
-                        onDark: true,
-                        size: 52,
-                        label: 'Getting your route ready...',
-                      ),
-                      const SizedBox(height: 12),
-                    ],
+                        const Spacer(flex: 2),
+                        const Center(
+                          child: DeliveryLoader(
+                            onDark: true,
+                            size: 52,
+                            label: 'Getting your route ready...',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    ),
                   ),
                 ),
               ),

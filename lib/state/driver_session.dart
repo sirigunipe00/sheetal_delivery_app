@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:sheetal_driver_app/core/auth_redirect.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
@@ -189,11 +190,19 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Rebuild listeners without changing session data (e.g. password recovery UI).
+  void refreshUi() => notifyListeners();
+
   Future<void> restore() async {
     try {
       final user = _db.auth.currentUser;
       userId = user?.id;
       if (userId != null) {
+        // Password-recovery deep link creates a temporary session — do not
+        // enter the normal online / home flow until a new password is saved.
+        if (PasswordRecoveryGate.isActive) {
+          return;
+        }
         profile = await _repo.fetchProfile(userId!);
         await _loadAssignedStore();
         if (profile != null && profile!.isApproved) {
@@ -211,6 +220,22 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       booting = false;
       notifyListeners();
     }
+  }
+
+  /// Clears the temporary recovery session and returns the app to Sign In.
+  Future<void> endPasswordRecovery() async {
+    PasswordRecoveryGate.markHandled();
+    try {
+      await _db.auth.signOut();
+    } catch (_) {}
+    profile = null;
+    userId = null;
+    available = [];
+    active = null;
+    history = [];
+    incoming = null;
+    error = null;
+    notifyListeners();
   }
 
   Future<void> reloadProfile() async {

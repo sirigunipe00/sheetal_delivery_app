@@ -8,6 +8,21 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Sheetal Partner</string>
+	<key>FlutterDeepLinkingEnabled</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>in.easycloud.sheetal_partner.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sheetalpartner</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Sheetal Partner uses your location while you are online so new deliveries can be routed to you and shown against the customer drop point.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

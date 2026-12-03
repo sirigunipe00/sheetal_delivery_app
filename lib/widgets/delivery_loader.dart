@@ -141,6 +141,7 @@ class _DeliveryLoaderState extends State<DeliveryLoader>
 
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         AnimatedBuilder(
           animation: _controller,
