@@ -96,20 +96,11 @@ class _RegisterWizardScreenState extends State<RegisterWizardScreen> {
       _debugOtp = null;
     });
     try {
-      final debug = await DriverScope.of(context).sendPhoneOtp(phone);
+      await DriverScope.of(context).sendPhoneOtp(phone, purpose: 'register');
       if (!mounted) return;
-      setState(() {
-        _debugOtp = debug;
-        _draft.phone = phone;
-      });
+      setState(() => _draft.phone = phone);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            debug == null
-                ? 'OTP sent to $phone'
-                : 'Debug OTP: $debug (enable SMS provider for production)',
-          ),
-        ),
+        SnackBar(content: Text('OTP sent to $phone')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -131,11 +122,13 @@ class _RegisterWizardScreenState extends State<RegisterWizardScreen> {
       _error = null;
     });
     try {
-      await DriverScope.of(context).verifyPhoneOtp(phone: phone, code: code);
+      final verifiedPhone = await DriverScope.of(context)
+          .verifyRegisterPhoneOtp(phone: phone, code: code);
       if (!mounted) return;
       setState(() {
         _draft.phoneVerified = true;
-        _draft.phone = phone;
+        _draft.phone = verifiedPhone;
+        _debugOtp = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Mobile number verified')),

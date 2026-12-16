@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
@@ -581,7 +584,7 @@ class _RouteRow extends StatelessWidget {
 
 // ── States C, D, E: Active Order Step-by-Step Flow Card ─────────────────────
 
-class _ActiveOrderFlowCard extends StatelessWidget {
+class _ActiveOrderFlowCard extends StatefulWidget {
   const _ActiveOrderFlowCard({
     required this.order,
     required this.store,
@@ -592,22 +595,91 @@ class _ActiveOrderFlowCard extends StatelessWidget {
   final DeliveryStore store;
   final DriverSession session;
 
-  Future<void> _pickupOrder(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final err = await session.advance(order);
-    if (err != null) {
-      messenger.showSnackBar(SnackBar(content: Text(err)));
+  @override
+  State<_ActiveOrderFlowCard> createState() => _ActiveOrderFlowCardState();
+}
+
+class _ActiveOrderFlowCardState extends State<_ActiveOrderFlowCard> {
+  final _deliveryPin = TextEditingController();
+  Timer? _preparingPoll;
+  bool _refreshingPickupOtp = false;
+
+  DriverSession get session => widget.session;
+  DeliveryOrder get order => widget.order;
+  DeliveryStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncPreparingPoll();
+    _ensurePickupCodeIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActiveOrderFlowCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPreparingPoll();
+    _ensurePickupCodeIfNeeded();
+  }
+
+  void _syncPreparingPoll() {
+    final shouldPoll = order.status == 'preparing';
+    if (shouldPoll && _preparingPoll == null) {
+      _preparingPoll = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (!mounted) return;
+        final live = session.active;
+        if (live?.id == order.id && live!.status == 'preparing') {
+          session.refresh();
+        }
+      });
+    } else if (!shouldPoll) {
+      _preparingPoll?.cancel();
+      _preparingPoll = null;
     }
   }
 
-  Future<void> _handoverParcel(BuildContext context) async {
+  void _ensurePickupCodeIfNeeded() {
+    if (order.status != 'preparing') return;
+    final code = (session.active?.pickupOtp ?? order.pickupOtp)?.trim() ?? '';
+    if (code.length == 4 || _refreshingPickupOtp) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _refreshPickupOtp();
+    });
+  }
+
+  @override
+  void dispose() {
+    _preparingPoll?.cancel();
+    _deliveryPin.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshPickupOtp() async {
+    setState(() => _refreshingPickupOtp = true);
+    try {
+      await session.refreshPickupOtp();
+    } finally {
+      if (mounted) setState(() => _refreshingPickupOtp = false);
+    }
+  }
+
+  Future<void> _confirmDeliveryPin(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
+    final pin = _deliveryPin.text.trim();
+    if (pin.length != 4) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Enter the 4-digit customer code')),
+      );
+      return;
+    }
     final earning = session.earningForOrder(order);
-    final err = await session.advance(order);
+    final err = await session.confirmDeliveryWithPin(order: order, pin: pin);
     if (err != null) {
       messenger.showSnackBar(SnackBar(content: Text(err)));
       return;
     }
+    _deliveryPin.clear();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -701,7 +773,6 @@ class _ActiveOrderFlowCard extends StatelessWidget {
     // Step D: REACHED STORE -> Order Items checklist -> Pickup Order
     if (order.status == 'preparing' && session.reachedStore) {
       final items = order.items;
-      final allChecked = session.allItemsChecked;
 
       return _FlowCardShell(
         badgeText: 'REACHED STORE · ORDER ${order.shortNumber}',
@@ -788,11 +859,10 @@ class _ActiveOrderFlowCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 16),
-            _GradientPillButton(
-              label: 'Pickup Order',
-              busy: session.acting,
-              enabled: allChecked && !session.acting,
-              onPressed: () => _pickupOrder(context),
+            _PickupOtpBlock(
+              otp: session.active?.pickupOtp ?? order.pickupOtp,
+              refreshing: _refreshingPickupOtp,
+              onRefresh: _refreshPickupOtp,
             ),
           ],
         ),
@@ -891,12 +961,21 @@ class _ActiveOrderFlowCard extends StatelessWidget {
               enabled: session.isNearCustomer(order),
               onPressed: () => _confirmReachedCustomer(context),
             ),
+            if (session.isNearCustomer(order)) ...[
+              const SizedBox(height: 16),
+              _DeliveryPinBlock(
+                controller: _deliveryPin,
+                busy: session.acting,
+                enabled: true,
+                onConfirm: () => _confirmDeliveryPin(context),
+              ),
+            ],
           ],
         ),
       );
     }
 
-    // Step E2: AT CUSTOMER LOCATION -> Handover Parcel
+    // Step E2: AT CUSTOMER LOCATION -> delivery PIN
     return _FlowCardShell(
       badgeText: 'AT CUSTOMER LOCATION',
       earning: earning,
@@ -964,13 +1043,11 @@ class _ActiveOrderFlowCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _GradientPillButton(
-            label: session.isNearCustomer(order)
-                ? 'Handover Parcel'
-                : 'Reach customer to deliver',
+          _DeliveryPinBlock(
+            controller: _deliveryPin,
             busy: session.acting,
-            enabled: session.isNearCustomer(order) && !session.acting,
-            onPressed: () => _handoverParcel(context),
+            enabled: session.isNearCustomer(order),
+            onConfirm: () => _confirmDeliveryPin(context),
           ),
         ],
       ),
@@ -983,6 +1060,175 @@ class _ActiveOrderFlowCard extends StatelessWidget {
     if (err != null) {
       messenger.showSnackBar(SnackBar(content: Text(err)));
     }
+  }
+}
+
+class _PickupOtpBlock extends StatelessWidget {
+  const _PickupOtpBlock({
+    required this.otp,
+    required this.refreshing,
+    required this.onRefresh,
+  });
+
+  final String? otp;
+  final bool refreshing;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = otp?.trim() ?? '';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFF0F8), Color(0xFFFFE4F3)],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF3C6DE)),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'Tell this 4-digit code to the store manager',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF5A4E69),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            code.isEmpty ? '••••' : code,
+            style: TextStyle(
+              fontSize: 40,
+              fontWeight: FontWeight.w900,
+              letterSpacing: code.isEmpty ? 4 : 12,
+              color: code.isEmpty
+                  ? const Color(0xFFD8C4D4)
+                  : const Color(0xFFC91E7C),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            code.isEmpty
+                ? 'Tap Refresh code to generate your pickup code.'
+                : 'After the store verifies this code, pickup is confirmed automatically.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 12.5,
+              height: 1.35,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF6B627B),
+            ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: refreshing ? null : onRefresh,
+            icon: refreshing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: DeliveryLoader.compact(size: 16),
+                  )
+                : const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(refreshing ? 'Refreshing…' : 'Refresh code'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: const BorderSide(color: Color(0xFFE5B8D4)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeliveryPinBlock extends StatelessWidget {
+  const _DeliveryPinBlock({
+    required this.controller,
+    required this.busy,
+    required this.enabled,
+    required this.onConfirm,
+  });
+
+  final TextEditingController controller;
+  final bool busy;
+  final bool enabled;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Enter the 4-digit code from the customer',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF5A4E69),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: controller,
+          enabled: enabled && !busy,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          maxLength: 4,
+          style: const TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 12,
+            color: Color(0xFF1E1330),
+          ),
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(
+            counterText: '',
+            hintText: '••••',
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: Color(0xFFE5DFEC)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: Color(0xFFE5DFEC)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+            ),
+          ),
+        ),
+        if (!enabled) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Move within 250 m of the customer to enter the code.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFC25E00),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        _GradientPillButton(
+          label: 'Confirm delivery',
+          busy: busy,
+          enabled: enabled && !busy,
+          onPressed: onConfirm,
+        ),
+      ],
+    );
   }
 }
 

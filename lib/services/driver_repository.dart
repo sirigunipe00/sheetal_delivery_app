@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
@@ -89,31 +90,136 @@ class DriverRepository {
     }
   }
 
-  Future<String?> requestPhoneOtp(String phone) async {
-    final raw = await _db.rpc(
-      'request_partner_phone_otp',
-      params: {'p_phone': phone},
-    );
-    if (raw is Map && raw['debug_otp'] != null) {
-      return raw['debug_otp'].toString();
-    }
-    return null;
+  String _edgeError(Object? data, int? status, String fallback) {
+    if (data is Map && data['error'] != null) return data['error'].toString();
+    if (data is String && data.trim().isNotEmpty) return data.trim();
+    return status != null ? '$fallback (code $status)' : fallback;
   }
 
-  Future<void> verifyPhoneOtp({
+  /// SMS OTP for partner login or registration (`purpose`: login | register).
+  Future<void> requestPhoneOtp(
+    String phone, {
+    String purpose = 'login',
+  }) async {
+    try {
+      final res = await _db.functions.invoke(
+        'request-partner-otp',
+        body: {'phone': phone, 'purpose': purpose},
+      );
+      final data = res.data;
+      if (res.status != 200 || (data is Map && data['error'] != null)) {
+        throw Exception(_edgeError(data, res.status, 'Could not send OTP'));
+      }
+    } on FunctionException catch (e) {
+      throw Exception(_edgeError(e.details, e.status, 'Could not send OTP'));
+    }
+  }
+
+  /// Verifies registration OTP (no session). Returns normalized phone.
+  Future<String> verifyRegisterPhoneOtp({
     required String phone,
     required String code,
   }) async {
-    final raw = await _db.rpc(
-      'verify_partner_phone_otp',
-      params: {'p_phone': phone, 'p_code': code},
-    );
-    if (raw is! Map || raw['ok'] != true) {
-      throw Exception(
-        (raw is Map ? raw['error'] : null)?.toString() ?? 'OTP verification failed',
+    try {
+      final res = await _db.functions.invoke(
+        'verify-partner-otp',
+        body: {'phone': phone, 'otp': code, 'purpose': 'register'},
       );
+      final data = res.data;
+      if (res.status != 200 || data is! Map || data['error'] != null) {
+        throw Exception(_edgeError(data, res.status, 'Could not verify OTP'));
+      }
+      if (data['phone_verified'] != true) {
+        throw Exception('OTP verification failed');
+      }
+      return data['phone']?.toString() ?? phone;
+    } on FunctionException catch (e) {
+      throw Exception(_edgeError(e.details, e.status, 'Could not verify OTP'));
     }
   }
+
+  /// Login with phone OTP → sets Supabase session. Returns user id.
+  Future<String> loginWithPhoneOtp({
+    required String phone,
+    required String code,
+  }) async {
+    try {
+      final res = await _db.functions.invoke(
+        'verify-partner-otp',
+        body: {'phone': phone, 'otp': code, 'purpose': 'login'},
+      );
+      final data = res.data;
+      if (res.status != 200 || data is! Map || data['error'] != null) {
+        throw Exception(_edgeError(data, res.status, 'Could not verify OTP'));
+      }
+      final refresh = data['refresh_token']?.toString();
+      if (refresh == null || refresh.isEmpty) {
+        throw Exception('Could not start session. Please try again.');
+      }
+      await _db.auth.setSession(refresh);
+      final id = data['user_id']?.toString() ?? _db.auth.currentUser?.id;
+      if (id == null || id.isEmpty) {
+        throw Exception('Could not sign in.');
+      }
+      return id;
+    } on FunctionException catch (e) {
+      throw Exception(_edgeError(e.details, e.status, 'Could not verify OTP'));
+    }
+  }
+
+  /// Ensures a random 4-digit pickup code exists for this order and returns it.
+  Future<String?> ensurePickupCode(String orderId) async {
+    try {
+      final raw = await _db.rpc(
+        'ensure_partner_pickup_code',
+        params: {'p_order_id': orderId},
+      );
+      if (raw is! Map) return null;
+      if (raw['ok'] != true) {
+        debugPrint('[PickupCode] ${raw['error']}');
+        return null;
+      }
+      final code = raw['pickup_otp']?.toString().trim();
+      if (code == null || code.length != 4) return null;
+      return code;
+    } catch (e) {
+      debugPrint('[PickupCode] $e');
+      return null;
+    }
+  }
+
+  /// Alias kept for older call sites.
+  Future<String?> sendPickupOtp(String orderId) => ensurePickupCode(orderId);
+
+  Future<void> confirmDeliveryPin({
+    required String orderId,
+    required String pin,
+  }) async {
+    try {
+      final raw = await _db.rpc(
+        'driver_confirm_delivery_pin',
+        params: {'p_order_id': orderId, 'p_pin': pin},
+      );
+      if (raw is Map && raw['ok'] == true) return;
+      throw Exception(
+        (raw is Map ? raw['error'] : null)?.toString() ??
+            'Could not confirm delivery code',
+      );
+    } on PostgrestException catch (e) {
+      final msg = e.message.trim();
+      if (msg.toLowerCase().contains('incorrect')) {
+        throw Exception('Incorrect code. Please enter the correct code.');
+      }
+      throw Exception(msg.isEmpty ? 'Could not confirm delivery code' : msg);
+    }
+  }
+
+  @Deprecated('Use verifyRegisterPhoneOtp / loginWithPhoneOtp')
+  Future<void> verifyPhoneOtp({
+    required String phone,
+    required String code,
+  }) =>
+      verifyRegisterPhoneOtp(phone: phone, code: code).then((_) {});
 
   Future<void> saveVehicle({
     required String driverId,

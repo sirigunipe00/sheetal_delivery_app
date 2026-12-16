@@ -37,8 +37,34 @@ bool isSameDay(DateTime a, DateTime b) {
 
 String explainError(Object error) {
   final raw = error.toString();
-  final text = raw.replaceFirst('Exception: ', '');
+  var text = raw
+      .replaceFirst('Exception: ', '')
+      .replaceFirst(RegExp(r'^PostgrestException\(message:\s*', caseSensitive: false), '')
+      .replaceFirst(RegExp(r',\s*code:.*\)$'), '')
+      .replaceAll(RegExp(r"^'|'$"), '')
+      .trim();
+  // Prefer the SQL/RPC message when Postgrest wraps it.
+  final messageMatch = RegExp(
+    r"message:\s*([^,]+)",
+    caseSensitive: false,
+  ).firstMatch(raw);
+  if (messageMatch != null) {
+    final extracted = messageMatch.group(1)?.trim();
+    if (extracted != null && extracted.isNotEmpty) {
+      text = extracted.replaceAll(RegExp(r"^'|'$"), '');
+    }
+  }
+
   final lower = text.toLowerCase();
+  if (lower.contains('incorrect delivery code') ||
+      lower.contains('incorrect pickup code') ||
+      lower.contains('incorrect pickup otp') ||
+      (lower.contains('incorrect') && lower.contains('code'))) {
+    return 'Incorrect code. Please enter the correct code.';
+  }
+  if (lower.contains('customer delivery code is not set')) {
+    return 'Customer code is not set yet. Ask them to open the Sheetal app.';
+  }
   if (lower.contains('invalid login') || lower.contains('invalid credentials')) {
     return 'Wrong email or password.';
   }
@@ -62,6 +88,12 @@ String explainError(Object error) {
       lower.contains('connection closed before full header') ||
       lower.contains('clientexception')) {
     return 'Could not reach Sheetal servers. Check Wi‑Fi/mobile data and try again.';
+  }
+  // Hide leftover Postgrest noise if anything remains.
+  if (lower.contains('postgrestexception') || lower.contains('code: p0001')) {
+    if (lower.contains('incorrect')) {
+      return 'Incorrect code. Please enter the correct code.';
+    }
   }
   return text;
 }

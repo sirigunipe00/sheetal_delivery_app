@@ -28,11 +28,16 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   late AuthMode _mode;
   final _email = TextEditingController();
+  final _phone = TextEditingController();
+  final _otp = TextEditingController();
   final _password = TextEditingController();
   final _confirmPassword = TextEditingController();
   bool _hidePassword = true;
   bool _hideConfirmPassword = true;
   bool _localBusy = false;
+  bool _loginOtpSent = false;
+  int _resendSeconds = 0;
+  Timer? _resendTimer;
   String? _error;
   String? _info;
   StreamSubscription<AuthState>? _authSub;
@@ -68,10 +73,93 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   void dispose() {
     _authSub?.cancel();
+    _resendTimer?.cancel();
     _email.dispose();
+    _phone.dispose();
+    _otp.dispose();
     _password.dispose();
     _confirmPassword.dispose();
     super.dispose();
+  }
+
+  String? _normalizePhone(String raw) {
+    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length == 10 && RegExp(r'^[6-9]').hasMatch(digits)) {
+      return digits;
+    }
+    return null;
+  }
+
+  void _startResendTimer() {
+    _resendTimer?.cancel();
+    setState(() => _resendSeconds = 30);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_resendSeconds <= 1) {
+        t.cancel();
+        setState(() => _resendSeconds = 0);
+      } else {
+        setState(() => _resendSeconds -= 1);
+      }
+    });
+  }
+
+  Future<void> _sendLoginOtp() async {
+    final phone = _normalizePhone(_phone.text);
+    if (phone == null) {
+      setState(() {
+        _error = 'Enter a valid 10-digit mobile number.';
+        _info = null;
+      });
+      return;
+    }
+    setState(() {
+      _localBusy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await DriverScope.of(context).sendPhoneOtp(phone, purpose: 'login');
+      if (!mounted) return;
+      setState(() {
+        _loginOtpSent = true;
+        _info = 'OTP sent to +91 $phone';
+        _otp.clear();
+      });
+      _startResendTimer();
+    } catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = explainError(failure));
+    } finally {
+      if (mounted) setState(() => _localBusy = false);
+    }
+  }
+
+  Future<void> _loginWithPhoneOtp() async {
+    final phone = _normalizePhone(_phone.text);
+    final code = _otp.text.trim();
+    if (phone == null) {
+      setState(() => _error = 'Enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (code.length != 4) {
+      setState(() => _error = 'Enter the 4-digit OTP.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _info = null;
+    });
+    try {
+      await DriverScope.of(context).loginWithPhoneOtp(phone: phone, code: code);
+      PasswordRecoveryGate.markHandled();
+    } catch (failure) {
+      if (!mounted) return;
+      setState(() => _error = explainError(failure));
+    }
   }
 
   void _setMode(AuthMode mode) {
@@ -98,31 +186,10 @@ class _AuthScreenState extends State<AuthScreen> {
       await _saveNewPassword();
       return;
     }
-    await _login();
-  }
-
-  Future<void> _login() async {
-    final email = _email.text.trim();
-    final password = _password.text;
-    String? error;
-    if (email.isEmpty) {
-      error =
-          'Enter your email (or phone@partners.sheetal.app if you skipped email).';
-    } else if (password.length < 6) {
-      error = 'Password must be at least 6 characters.';
-    }
-    setState(() {
-      _error = error;
-      _info = null;
-    });
-    if (error != null) return;
-
-    try {
-      await DriverScope.of(context).login(email: email, password: password);
-      PasswordRecoveryGate.markHandled();
-    } catch (failure) {
-      if (!mounted) return;
-      setState(() => _error = explainError(failure));
+    if (!_loginOtpSent) {
+      await _sendLoginOtp();
+    } else {
+      await _loginWithPhoneOtp();
     }
   }
 
@@ -236,13 +303,16 @@ class _AuthScreenState extends State<AuthScreen> {
           'We will email a reset link. Open it on this phone.',
         AuthMode.resetPassword =>
           'Enter a new password for your partner account',
-        AuthMode.signIn => 'Enter your registered email and password',
+        AuthMode.signIn =>
+          _loginOtpSent
+              ? 'Enter the OTP we sent to your mobile'
+              : 'Enter your registered mobile number',
       };
 
   String get _buttonLabel => switch (_mode) {
         AuthMode.forgotPassword => 'Send reset link',
         AuthMode.resetPassword => 'Save new password',
-        AuthMode.signIn => 'Log In',
+        AuthMode.signIn => _loginOtpSent ? 'Log In' : 'Send OTP',
       };
 
   @override
@@ -454,30 +524,24 @@ class _AuthScreenState extends State<AuthScreen> {
                               ),
                             ),
                             const SizedBox(height: 22),
-                            if (!_isReset) ...[
+                            if (_isForgot) ...[
                               _AuthInputField(
                                 controller: _email,
                                 hintText: 'Email address',
                                 icon: Icons.mail_outline_rounded,
                                 keyboardType: TextInputType.emailAddress,
-                                textInputAction: _isForgot
-                                    ? TextInputAction.done
-                                    : TextInputAction.next,
-                                onSubmitted:
-                                    _isForgot ? (_) => _submit() : null,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _submit(),
                               ),
                               const SizedBox(height: 14),
                             ],
-                            if (!_isForgot) ...[
+                            if (_isReset) ...[
                               _AuthInputField(
                                 controller: _password,
-                                hintText: _isReset ? 'New password' : 'Password',
+                                hintText: 'New password',
                                 icon: Icons.lock_outline_rounded,
                                 obscure: _hidePassword,
-                                textInputAction: _isReset
-                                    ? TextInputAction.next
-                                    : TextInputAction.done,
-                                onSubmitted: _isReset ? null : (_) => _submit(),
+                                textInputAction: TextInputAction.next,
                                 suffix: IconButton(
                                   onPressed: () => setState(
                                     () => _hidePassword = !_hidePassword,
@@ -492,51 +556,103 @@ class _AuthScreenState extends State<AuthScreen> {
                                   ),
                                 ),
                               ),
-                              if (_isReset) ...[
-                                const SizedBox(height: 14),
-                                _AuthInputField(
-                                  controller: _confirmPassword,
-                                  hintText: 'Confirm new password',
-                                  icon: Icons.lock_outline_rounded,
-                                  obscure: _hideConfirmPassword,
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) => _submit(),
-                                  suffix: IconButton(
-                                    onPressed: () => setState(
-                                      () => _hideConfirmPassword =
-                                          !_hideConfirmPassword,
-                                    ),
-                                    icon: Icon(
-                                      _hideConfirmPassword
-                                          ? Icons.visibility_off_outlined
-                                          : Icons.visibility_outlined,
-                                      color: AppColors.plum
-                                          .withValues(alpha: 0.72),
-                                      size: 22,
-                                    ),
+                              const SizedBox(height: 14),
+                              _AuthInputField(
+                                controller: _confirmPassword,
+                                hintText: 'Confirm new password',
+                                icon: Icons.lock_outline_rounded,
+                                obscure: _hideConfirmPassword,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _submit(),
+                                suffix: IconButton(
+                                  onPressed: () => setState(
+                                    () => _hideConfirmPassword =
+                                        !_hideConfirmPassword,
                                   ),
-                                ),
-                              ],
-                            ],
-                            if (!_isForgot && !_isReset) ...[
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () =>
-                                          _setMode(AuthMode.forgotPassword),
-                                  child: const Text(
-                                    'Forgot password?',
-                                    style: TextStyle(
-                                      color: Color(0xFFC91E7C),
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13,
-                                    ),
+                                  icon: Icon(
+                                    _hideConfirmPassword
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: AppColors.plum
+                                        .withValues(alpha: 0.72),
+                                    size: 22,
                                   ),
                                 ),
                               ),
+                            ],
+                            if (!_isForgot && !_isReset) ...[
+                              _AuthInputField(
+                                controller: _phone,
+                                hintText: '10-digit mobile number',
+                                icon: Icons.phone_android_rounded,
+                                keyboardType: TextInputType.phone,
+                                textInputAction: _loginOtpSent
+                                    ? TextInputAction.next
+                                    : TextInputAction.done,
+                                onSubmitted:
+                                    _loginOtpSent ? null : (_) => _submit(),
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(10),
+                                ],
+                                enabled: !_loginOtpSent,
+                              ),
+                              if (_loginOtpSent) ...[
+                                const SizedBox(height: 14),
+                                _AuthInputField(
+                                  controller: _otp,
+                                  hintText: '4-digit OTP',
+                                  icon: Icons.sms_outlined,
+                                  keyboardType: TextInputType.number,
+                                  textInputAction: TextInputAction.done,
+                                  onSubmitted: (_) => _submit(),
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(4),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    TextButton(
+                                      onPressed: busy || _resendSeconds > 0
+                                          ? null
+                                          : () => _sendLoginOtp(),
+                                      child: Text(
+                                        _resendSeconds > 0
+                                            ? 'Resend OTP in ${_resendSeconds}s'
+                                            : 'Resend OTP',
+                                        style: const TextStyle(
+                                          color: Color(0xFFC91E7C),
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    TextButton(
+                                      onPressed: busy
+                                          ? null
+                                          : () => setState(() {
+                                                _loginOtpSent = false;
+                                                _otp.clear();
+                                                _error = null;
+                                                _info = null;
+                                                _resendTimer?.cancel();
+                                                _resendSeconds = 0;
+                                              }),
+                                      child: const Text(
+                                        'Change number',
+                                        style: TextStyle(
+                                          color: AppColors.muted,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                             if (_error != null) ...[
                               const SizedBox(height: 10),
@@ -710,6 +826,8 @@ class _AuthInputField extends StatelessWidget {
     this.suffix,
     this.textInputAction,
     this.onSubmitted,
+    this.inputFormatters,
+    this.enabled = true,
   });
 
   final TextEditingController controller;
@@ -720,6 +838,8 @@ class _AuthInputField extends StatelessWidget {
   final Widget? suffix;
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onSubmitted;
+  final List<TextInputFormatter>? inputFormatters;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -727,6 +847,8 @@ class _AuthInputField extends StatelessWidget {
       controller: controller,
       keyboardType: keyboardType,
       obscureText: obscure,
+      enabled: enabled,
+      inputFormatters: inputFormatters,
       textInputAction: textInputAction,
       onSubmitted: onSubmitted,
       style: const TextStyle(

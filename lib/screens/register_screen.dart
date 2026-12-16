@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -28,6 +30,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmPassword = TextEditingController();
   bool _hidePassword = true;
   bool _hideConfirmPassword = true;
+  final _phoneOtp = TextEditingController();
+  bool _phoneVerified = false;
+  bool _phoneOtpSent = false;
+  bool _sendingPhoneOtp = false;
+  bool _verifyingPhoneOtp = false;
+  int _phoneResendSeconds = 0;
+  Timer? _phoneResendTimer;
 
   // Step 2 controllers
   final _licenceNumber = TextEditingController();
@@ -95,7 +104,108 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _confirmPassword.dispose();
     _licenceNumber.dispose();
     _panNumber.dispose();
+    _phoneOtp.dispose();
+    _phoneResendTimer?.cancel();
     super.dispose();
+  }
+
+  String? _digitsPhone() {
+    final phone = _phone.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (phone.length == 10 && RegExp(r'^[6-9]').hasMatch(phone)) {
+      return phone;
+    }
+    return null;
+  }
+
+  void _onPhoneEdited() {
+    if (_phoneVerified || _phoneOtpSent) {
+      setState(() {
+        _phoneVerified = false;
+        _phoneOtpSent = false;
+        _phoneOtp.clear();
+        _phoneResendTimer?.cancel();
+        _phoneResendSeconds = 0;
+      });
+    }
+  }
+
+  void _startPhoneResendTimer() {
+    _phoneResendTimer?.cancel();
+    setState(() => _phoneResendSeconds = 30);
+    _phoneResendTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_phoneResendSeconds <= 1) {
+        t.cancel();
+        setState(() => _phoneResendSeconds = 0);
+      } else {
+        setState(() => _phoneResendSeconds -= 1);
+      }
+    });
+  }
+
+  Future<void> _sendRegisterPhoneOtp() async {
+    final phone = _digitsPhone();
+    if (phone == null) {
+      setState(() => _error = 'Enter a valid 10-digit mobile number.');
+      return;
+    }
+    setState(() {
+      _sendingPhoneOtp = true;
+      _error = null;
+    });
+    try {
+      await DriverScope.of(context).sendPhoneOtp(phone, purpose: 'register');
+      if (!mounted) return;
+      setState(() {
+        _phoneOtpSent = true;
+        _phoneOtp.clear();
+      });
+      _startPhoneResendTimer();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('OTP sent to +91 $phone')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } finally {
+      if (mounted) setState(() => _sendingPhoneOtp = false);
+    }
+  }
+
+  Future<void> _verifyRegisterPhone() async {
+    final phone = _digitsPhone();
+    final code = _phoneOtp.text.trim();
+    if (phone == null) {
+      setState(() => _error = 'Enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (code.length != 4) {
+      setState(() => _error = 'Enter the 4-digit OTP.');
+      return;
+    }
+    setState(() {
+      _verifyingPhoneOtp = true;
+      _error = null;
+    });
+    try {
+      await DriverScope.of(context).verifyRegisterPhoneOtp(
+        phone: phone,
+        code: code,
+      );
+      if (!mounted) return;
+      setState(() => _phoneVerified = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Mobile number verified')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = explainError(e));
+    } finally {
+      if (mounted) setState(() => _verifyingPhoneOtp = false);
+    }
   }
 
   void _goNextToDocuments() {
@@ -112,6 +222,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       err = 'Enter a valid email address.';
     } else if (phone.length != 10) {
       err = 'Enter a valid 10-digit mobile number.';
+    } else if (!_phoneVerified) {
+      err = 'Verify your mobile number with OTP.';
     } else if (_selectedWarehouseId == null || _selectedWarehouseId!.isEmpty) {
       err = 'Please select your assigned store.';
     } else {
@@ -381,11 +493,89 @@ class _RegisterScreenState extends State<RegisterScreen> {
           controller: _phone,
           hintText: '10-digit mobile number',
           keyboardType: TextInputType.phone,
+          onChanged: (_) => _onPhoneEdited(),
           inputFormatters: [
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(10),
           ],
+          suffixIcon: _phoneVerified
+              ? const Padding(
+                  padding: EdgeInsets.only(right: 12),
+                  child: Icon(
+                    Icons.verified_rounded,
+                    color: Color(0xFF16A34A),
+                    size: 22,
+                  ),
+                )
+              : null,
         ),
+        const SizedBox(height: 10),
+        if (!_phoneVerified) ...[
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _sendingPhoneOtp ||
+                          session.busy ||
+                          (_phoneOtpSent && _phoneResendSeconds > 0)
+                      ? null
+                      : _sendRegisterPhoneOtp,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: Color(0xFFCFA5C4), width: 1.2),
+                    minimumSize: const Size(0, 44),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: _sendingPhoneOtp
+                      ? const DeliveryLoader.compact(size: 18)
+                      : Text(
+                          _phoneOtpSent ? 'Resend OTP' : 'Send OTP',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                ),
+              ),
+              if (_phoneOtpSent && _phoneResendSeconds > 0) ...[
+                const SizedBox(width: 10),
+                Text(
+                  '${_phoneResendSeconds}s',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF8B8498),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (_phoneOtpSent) ...[
+            const SizedBox(height: 10),
+            _InputBox(
+              controller: _phoneOtp,
+              hintText: '4-digit OTP',
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(4),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _GradientSubmitButton(
+              label: 'Verify mobile',
+              busy: _verifyingPhoneOtp,
+              onPressed: _verifyRegisterPhone,
+            ),
+          ],
+        ] else ...[
+          const Text(
+            'Mobile number verified',
+            style: TextStyle(
+              color: Color(0xFF16A34A),
+              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
 
         const _FieldLabel('Select Assigned Store'),
@@ -640,6 +830,7 @@ class _InputBox extends StatelessWidget {
     this.textCapitalization = TextCapitalization.none,
     this.inputFormatters,
     this.suffixIcon,
+    this.onChanged,
   });
 
   final TextEditingController controller;
@@ -649,6 +840,7 @@ class _InputBox extends StatelessWidget {
   final TextCapitalization textCapitalization;
   final List<TextInputFormatter>? inputFormatters;
   final Widget? suffixIcon;
+  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -658,6 +850,7 @@ class _InputBox extends StatelessWidget {
       obscureText: obscureText,
       textCapitalization: textCapitalization,
       inputFormatters: inputFormatters,
+      onChanged: onChanged,
       style: const TextStyle(
         fontSize: 15,
         fontWeight: FontWeight.w600,

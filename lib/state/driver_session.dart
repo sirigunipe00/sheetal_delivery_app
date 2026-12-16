@@ -375,14 +375,59 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<List<StoreOption>> fetchActiveStores() => _repo.fetchActiveStores();
 
-  Future<String?> sendPhoneOtp(String phone) => _repo.requestPhoneOtp(phone);
+  Future<void> sendPhoneOtp(
+    String phone, {
+    String purpose = 'login',
+  }) =>
+      _repo.requestPhoneOtp(phone, purpose: purpose);
 
-  Future<void> verifyPhoneOtp({
+  Future<String> verifyRegisterPhoneOtp({
     required String phone,
     required String code,
   }) =>
-      _repo.verifyPhoneOtp(phone: phone, code: code);
+      _repo.verifyRegisterPhoneOtp(phone: phone, code: code);
 
+  /// Mobile OTP login (replaces email/password).
+  Future<void> loginWithPhoneOtp({
+    required String phone,
+    required String code,
+  }) async {
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      final id = await _repo.loginWithPhoneOtp(phone: phone, code: code);
+      userId = id;
+      try {
+        profile = await _repo.fetchProfile(id);
+      } catch (failure) {
+        error = explainError(failure);
+        return;
+      }
+      if (profile == null) {
+        await _db.auth.signOut();
+        userId = null;
+        throw Exception(
+          'This number is not a delivery partner. Register a partner account.',
+        );
+      }
+      await _loadAssignedStore();
+      unawaited(PushService.instance.syncToken(id));
+      if (profile!.isOnline) {
+        await setOnline(true);
+      } else {
+        await _refreshActive();
+      }
+    } catch (failure) {
+      error = explainError(failure);
+      rethrow;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  @Deprecated('Use loginWithPhoneOtp')
   Future<void> login({
     required String email,
     required String password,
@@ -411,7 +456,6 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
           'This email is not a delivery partner. Register a partner account.',
         );
       }
-      // Always refresh FCM token after login so pushes can reach this device.
       await _loadAssignedStore();
       unawaited(PushService.instance.syncToken(id));
       if (profile!.isOnline) {
@@ -577,6 +621,13 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       }
       await OfferAlertService.instance.stopForegroundRing();
       await OfferAlertService.instance.cancelOfferNotification();
+      // SMS pickup OTP to this partner (store will ask for it at handover).
+      if (active != null) {
+        final otp = await _repo.sendPickupOtp(active!.id);
+        if (otp != null && otp.isNotEmpty) {
+          active = active!.copyWith(pickupOtp: otp);
+        }
+      }
       return null;
     } catch (failure) {
       return explainError(failure);
@@ -728,42 +779,54 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> advance(DeliveryOrder order) async {
     final current = profile;
     if (current == null) return 'Sign in again.';
-    if (order.status == 'preparing' && !order.isPacked) {
-      return 'Store is still packing this order. Pick up once it is packed.';
+    // Pickup is confirmed by the store entering the partner OTP — agents
+    // no longer tap "picked up". Delivery requires the customer PIN.
+    if (order.status == 'preparing') {
+      return 'Tell your pickup OTP to the store manager. '
+          'Pickup is confirmed automatically after they verify it.';
     }
-    final next = order.status == 'preparing' ? 'out_for_delivery' : 'delivered';
-    if (next == 'delivered') {
-      final nearErr = await ensureNearCustomer(order);
-      if (nearErr != null) return nearErr;
-      reachedCustomer = true;
+    if (order.status == 'out_for_delivery') {
+      return 'Enter the 4-digit code from the customer to complete delivery.';
     }
+    return 'Nothing to update for this order.';
+  }
+
+  /// Completes delivery after customer tells their 4-digit app PIN.
+  Future<String?> confirmDeliveryWithPin({
+    required DeliveryOrder order,
+    required String pin,
+  }) async {
+    if (profile == null) return 'Sign in again.';
+    if (order.status != 'out_for_delivery') {
+      return 'Order is not out for delivery yet.';
+    }
+    final nearErr = await ensureNearCustomer(order);
+    if (nearErr != null) return nearErr;
     acting = true;
     notifyListeners();
     try {
-      await _repo.updateStatus(
-        orderId: order.id,
-        driverId: current.id,
-        status: next,
-      );
-      if (next == 'delivered') {
-        active = null;
-        _resetFlowStep();
-        history = [
-          order.copyWith(status: 'delivered', updatedAt: DateTime.now()),
-          ...history,
-        ];
-      } else {
-        active = order.copyWith(status: next, updatedAt: DateTime.now());
-        reachedCustomer = false;
-        // Seed customer map as soon as partner starts the trip.
-        await _publishLocationNow();
-        _trackLocation();
-      }
+      await _repo.confirmDeliveryPin(orderId: order.id, pin: pin.trim());
+      active = null;
+      _resetFlowStep();
+      history = [
+        order.copyWith(status: 'delivered', updatedAt: DateTime.now()),
+        ...history,
+      ];
       return null;
     } catch (failure) {
       return explainError(failure);
     } finally {
       acting = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshPickupOtp() async {
+    final order = active;
+    if (order == null) return;
+    final otp = await _repo.sendPickupOtp(order.id);
+    if (otp != null && otp.isNotEmpty) {
+      active = order.copyWith(pickupOtp: otp);
       notifyListeners();
     }
   }
@@ -864,7 +927,26 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
               if (order.isFreshOffer && !_rejectedIds.contains(order.id)) order,
           ]
         : [];
+    final previousActive = active;
+    final previousOtp = previousActive?.pickupOtp;
     active = activeRows.isEmpty ? null : activeRows.first;
+    // Keep in-memory pickup OTP if the refresh row has not loaded it yet.
+    if (active != null &&
+        previousActive?.id == active!.id &&
+        (active!.pickupOtp == null || active!.pickupOtp!.isEmpty) &&
+        previousOtp != null &&
+        previousOtp.isNotEmpty) {
+      active = active!.copyWith(pickupOtp: previousOtp);
+    }
+    // Store verified pickup OTP → auto out_for_delivery: start live tracking.
+    if (active != null &&
+        active!.status == 'out_for_delivery' &&
+        previousActive?.id == active!.id &&
+        previousActive?.status == 'preparing') {
+      reachedCustomer = false;
+      unawaited(_publishLocationNow());
+      _trackLocation();
+    }
     history = past;
     if (active != null) {
       store ??= assignedStore ?? await _repo.fetchStore();

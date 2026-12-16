@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/external_links.dart';
@@ -8,6 +9,7 @@ import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
+import 'package:sheetal_driver_app/state/driver_session.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
 import 'package:sheetal_driver_app/widgets/delivery_map.dart';
 import 'package:sheetal_driver_app/widgets/gradient_app_bar.dart';
@@ -24,6 +26,8 @@ class OrderDetailScreen extends StatefulWidget {
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   DeliveryOrder? _hydrated;
   Timer? _packingPoll;
+  final _deliveryPin = TextEditingController();
+  bool _refreshingPickupOtp = false;
 
   @override
   void initState() {
@@ -32,7 +36,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     _packingPoll = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!mounted) return;
       final order = _live();
-      if (order.status == 'preparing' && !order.isPacked) {
+      if (order.status == 'preparing') {
         DriverScope.of(context).refresh();
       }
     });
@@ -41,7 +45,35 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   @override
   void dispose() {
     _packingPoll?.cancel();
+    _deliveryPin.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshPickupOtp() async {
+    setState(() => _refreshingPickupOtp = true);
+    try {
+      await DriverScope.of(context).refreshPickupOtp();
+    } finally {
+      if (mounted) setState(() => _refreshingPickupOtp = false);
+    }
+  }
+
+  Future<void> _confirmDeliveryPin(DeliveryOrder order) async {
+    final pin = _deliveryPin.text.trim();
+    if (pin.length != 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter the 4-digit customer code')),
+      );
+      return;
+    }
+    await _run(
+      () => DriverScope.of(context).confirmDeliveryWithPin(
+        order: order,
+        pin: pin,
+      ),
+      popOnSuccess: true,
+    );
+    if (mounted) _deliveryPin.clear();
   }
 
   Future<void> _hydrate() async {
@@ -88,6 +120,72 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failure)));
   }
 
+  Widget _buildBottomActions({
+    required DriverSession session,
+    required DeliveryOrder order,
+    required String? bottomLabel,
+    required bool showPickupOtp,
+    required bool showDeliveryPin,
+    required bool waitingForPacking,
+    required String? pickupOtp,
+    required bool nearCustomer,
+  }) {
+    if (bottomLabel != null) {
+      return FilledButton(
+        onPressed: session.acting
+            ? null
+            : () {
+                _run(() async {
+                  final failure = await session.accept(order);
+                  if (failure == null) {
+                    session.dismissIncoming(orderId: order.id);
+                  }
+                  return failure;
+                });
+              },
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.online,
+          minimumSize: const Size.fromHeight(54),
+        ),
+        child: session.acting
+            ? const DeliveryLoader.compact()
+            : Text(
+                bottomLabel,
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+      );
+    }
+    if (waitingForPacking) {
+      return FilledButton(
+        onPressed: null,
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.muted,
+          minimumSize: const Size.fromHeight(54),
+        ),
+        child: const Text(
+          'Waiting for store to pack…',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+      );
+    }
+    if (showPickupOtp) {
+      return _DetailPickupOtpBar(
+        otp: pickupOtp,
+        refreshing: _refreshingPickupOtp,
+        onRefresh: _refreshPickupOtp,
+      );
+    }
+    if (showDeliveryPin) {
+      return _DetailDeliveryPinBar(
+        controller: _deliveryPin,
+        busy: session.acting,
+        enabled: nearCustomer,
+        onConfirm: () => _confirmDeliveryPin(order),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
   bool _isPickupPhase(DeliveryOrder order) =>
       order.status == 'placed' || order.status == 'preparing';
 
@@ -100,22 +198,19 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final pickupPhase = _isPickupPhase(order);
     final waitingForPacking = mine && order.status == 'preparing' && !order.isPacked;
     final nearCustomer = session.isNearCustomer(order);
+    final showDeliveryPin = mine &&
+        order.status == 'out_for_delivery' &&
+        (nearCustomer || session.reachedCustomer);
+    final showPickupOtp =
+        mine && order.status == 'preparing' && !waitingForPacking;
     final distanceToDrop = DistanceUtil.labelKm(
       session.distanceToCustomerKm(order),
     );
-    final canMarkDelivered =
-        order.status == 'out_for_delivery' && nearCustomer;
-    final bottomLabel = !mine && order.isAvailable
-        ? 'Accept order'
-        : waitingForPacking
-            ? 'Waiting for store to pack…'
-            : order.status == 'preparing'
-                ? 'Order picked up'
-                : order.status == 'out_for_delivery'
-                    ? (nearCustomer
-                        ? 'Mark delivered'
-                        : 'Reach customer to deliver')
-                    : null;
+    final bottomLabel = !mine && order.isAvailable ? 'Accept order' : null;
+    final pickupOtp =
+        session.active?.id == order.id
+            ? session.active?.pickupOtp
+            : order.pickupOtp;
 
     final mapAddress = pickupPhase && mine
         ? store.address
@@ -136,14 +231,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   ? 'Step 2 · Deliver to customer'
                   : waitingForPacking
                       ? 'Step 1 · Store is packing your order'
-                      : 'Step 1 · Packed · Pick up from store',
+                      : 'Step 1 · Pickup OTP at store',
               body: !pickupPhase
-                  ? (nearCustomer
-                      ? 'You are at the drop point. Hand over the parcel and mark delivered.'
-                      : 'Navigate to the customer. Mark delivered unlocks within 250 m of the drop${distanceToDrop == null ? '' : ' · $distanceToDrop away'}.')
+                  ? (showDeliveryPin
+                      ? 'Ask the customer for their 4-digit delivery code and confirm below.'
+                      : 'Navigate to the customer. Delivery code unlocks within 250 m of the drop${distanceToDrop == null ? '' : ' · $distanceToDrop away'}.')
                   : waitingForPacking
-                      ? 'Head to the store now. Pickup unlocks as soon as the store marks packing completed.'
-                      : 'The store has packed this order. Collect it and tap Order picked up.',
+                      ? 'Head to the store now. Your pickup OTP appears when packing is done.'
+                      : 'Tell your pickup OTP to the store manager. Pickup completes when they verify it.',
             ),
             const SizedBox(height: 12),
           ],
@@ -361,49 +456,142 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: bottomLabel == null
+      bottomNavigationBar: bottomLabel == null &&
+              !showPickupOtp &&
+              !showDeliveryPin &&
+              !(mine && waitingForPacking)
           ? null
           : SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: FilledButton(
-                  onPressed: session.acting ||
-                          waitingForPacking ||
-                          (order.status == 'out_for_delivery' &&
-                              !canMarkDelivered)
-                      ? null
-                      : () {
-                          if (order.isAvailable) {
-                            _run(() async {
-                              final failure = await session.accept(order);
-                              if (failure == null) {
-                                session.dismissIncoming(orderId: order.id);
-                              }
-                              return failure;
-                            });
-                            return;
-                          }
-                          _run(
-                            () => session.advance(order),
-                            popOnSuccess: order.status == 'out_for_delivery',
-                          );
-                        },
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        order.isAvailable || order.status == 'preparing'
-                            ? AppColors.online
-                            : AppColors.primary,
-                    minimumSize: const Size.fromHeight(54),
-                  ),
-                  child: session.acting
-                      ? const DeliveryLoader.compact()
-                      : Text(
-                          bottomLabel,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
+                child: _buildBottomActions(
+                  session: session,
+                  order: order,
+                  bottomLabel: bottomLabel,
+                  showPickupOtp: showPickupOtp,
+                  showDeliveryPin: showDeliveryPin,
+                  waitingForPacking: waitingForPacking,
+                  pickupOtp: pickupOtp,
+                  nearCustomer: nearCustomer,
                 ),
               ),
             ),
+    );
+  }
+}
+
+class _DetailPickupOtpBar extends StatelessWidget {
+  const _DetailPickupOtpBar({
+    required this.otp,
+    required this.refreshing,
+    required this.onRefresh,
+  });
+
+  final String? otp;
+  final bool refreshing;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final code = otp?.trim() ?? '';
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF0F8),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Tell this 4-digit code to the store manager',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.plum,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            code.isEmpty ? '••••' : code,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 36,
+              fontWeight: FontWeight.w900,
+              letterSpacing: code.isEmpty ? 4 : 10,
+              color: code.isEmpty ? AppColors.muted : AppColors.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: refreshing ? null : onRefresh,
+            icon: refreshing
+                ? const DeliveryLoader.compact(size: 16)
+                : const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(refreshing ? 'Refreshing…' : 'Refresh code'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailDeliveryPinBar extends StatelessWidget {
+  const _DetailDeliveryPinBar({
+    required this.controller,
+    required this.busy,
+    required this.enabled,
+    required this.onConfirm,
+  });
+
+  final TextEditingController controller;
+  final bool busy;
+  final bool enabled;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: controller,
+          enabled: enabled && !busy,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          maxLength: 4,
+          style: const TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 10,
+          ),
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+            counterText: '',
+            hintText: 'Customer code',
+            filled: true,
+            fillColor: Color(0xFFFAF3F8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(14)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        FilledButton(
+          onPressed: !enabled || busy ? null : onConfirm,
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            minimumSize: const Size.fromHeight(52),
+          ),
+          child: busy
+              ? const DeliveryLoader.compact()
+              : const Text(
+                  'Confirm delivery',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+        ),
+      ],
     );
   }
 }

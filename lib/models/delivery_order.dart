@@ -51,6 +51,7 @@ class DeliveryOrder {
     this.packedAt,
     this.warehouseId,
     this.updatedAt,
+    this.pickupOtp,
   });
 
   final String id;
@@ -83,6 +84,9 @@ class DeliveryOrder {
 
   /// Last update timestamp (e.g., when marked delivered).
   final DateTime? updatedAt;
+
+  /// 4-digit code partner tells the store at pickup (cleared after verify).
+  final String? pickupOtp;
 
   bool get isPacked => packedAt != null;
 
@@ -177,6 +181,7 @@ class DeliveryOrder {
       packedAt: _asTime(map['store_packed_at']),
       warehouseId: map['warehouse_id']?.toString(),
       updatedAt: _asTime(map['updated_at']),
+      pickupOtp: map['pickup_otp']?.toString(),
     );
   }
 
@@ -190,6 +195,8 @@ class DeliveryOrder {
     double? longitude,
     List<DeliveryItem>? items,
     DateTime? updatedAt,
+    String? pickupOtp,
+    bool clearPickupOtp = false,
   }) {
     return DeliveryOrder(
       id: id,
@@ -215,6 +222,7 @@ class DeliveryOrder {
       packedAt: packedAt,
       warehouseId: warehouseId,
       updatedAt: updatedAt ?? this.updatedAt,
+      pickupOtp: clearPickupOtp ? null : (pickupOtp ?? this.pickupOtp),
     );
   }
 
