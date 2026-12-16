@@ -32,8 +32,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/images/
-    - assets/sounds/
+      - assets/images/
+      - assets/sounds/
+      - shorebird.yaml
   fonts:
     - family: DM Sans
       fonts:
@@ -42,4 +43,4 @@ flutter:
 flutter_launcher_icons:
     android: true
     ios: true
-    image_path: "assets/images/logo_main.png"
+    image_path: "assets/images/delivery_logo.png"

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/external_links.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
@@ -98,6 +99,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final mine = order.driverId != null && order.driverId == session.profile?.id;
     final pickupPhase = _isPickupPhase(order);
     final waitingForPacking = mine && order.status == 'preparing' && !order.isPacked;
+    final nearCustomer = session.isNearCustomer(order);
+    final distanceToDrop = DistanceUtil.labelKm(
+      session.distanceToCustomerKm(order),
+    );
+    final canMarkDelivered =
+        order.status == 'out_for_delivery' && nearCustomer;
     final bottomLabel = !mine && order.isAvailable
         ? 'Accept order'
         : waitingForPacking
@@ -105,7 +112,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             : order.status == 'preparing'
                 ? 'Order picked up'
                 : order.status == 'out_for_delivery'
-                    ? 'Mark delivered'
+                    ? (nearCustomer
+                        ? 'Mark delivered'
+                        : 'Reach customer to deliver')
                     : null;
 
     final mapAddress = pickupPhase && mine
@@ -129,7 +138,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       ? 'Step 1 · Store is packing your order'
                       : 'Step 1 · Packed · Pick up from store',
               body: !pickupPhase
-                  ? 'Order is with you. Navigate to the customer and complete delivery.'
+                  ? (nearCustomer
+                      ? 'You are at the drop point. Hand over the parcel and mark delivered.'
+                      : 'Navigate to the customer. Mark delivered unlocks within 250 m of the drop${distanceToDrop == null ? '' : ' · $distanceToDrop away'}.')
                   : waitingForPacking
                       ? 'Head to the store now. Pickup unlocks as soon as the store marks packing completed.'
                       : 'The store has packed this order. Collect it and tap Order picked up.',
@@ -356,7 +367,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 child: FilledButton(
-                  onPressed: session.acting || waitingForPacking
+                  onPressed: session.acting ||
+                          waitingForPacking ||
+                          (order.status == 'out_for_delivery' &&
+                              !canMarkDelivered)
                       ? null
                       : () {
                           if (order.isAvailable) {

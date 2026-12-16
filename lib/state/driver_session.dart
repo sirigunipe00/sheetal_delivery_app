@@ -28,6 +28,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Distance radius around the driver's selected store to count as "in store zone".
   static const double storeZoneRadiusKm = 1.0;
 
+  /// Agent must be within this distance of the drop point to mark delivered.
+  static const double customerArrivalRadiusKm = 0.25;
+
   bool booting = true;
   bool busy = false;
   bool acting = false;
@@ -165,9 +168,47 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void markReachedCustomer() {
+  /// True when GPS is within [customerArrivalRadiusKm] of the order drop point.
+  bool isNearCustomer(DeliveryOrder order) {
+    final km = distanceToCustomerKm(order);
+    return km != null && km <= customerArrivalRadiusKm;
+  }
+
+  /// Refreshes GPS, then returns an error if the agent is not at the customer.
+  Future<String?> ensureNearCustomer(DeliveryOrder order) async {
+    if (order.latitude == null || order.longitude == null) {
+      return 'Customer drop location is missing. Contact support.';
+    }
+    final allowed = await _ensureLocation();
+    if (!allowed) {
+      return 'Allow location access to confirm you reached the customer.';
+    }
+    final pos = await _readPosition();
+    if (pos != null) {
+      position = pos;
+    }
+    if (!isNearCustomer(order)) {
+      final km = distanceToCustomerKm(order);
+      final remaining = DistanceUtil.labelKm(km) ?? 'away from the drop';
+      return 'Reach the customer location first. You are still $remaining.';
+    }
+    return null;
+  }
+
+  /// Marks arrival at customer only when GPS confirms the agent is nearby.
+  Future<String?> markReachedCustomer() async {
+    final order = active;
+    if (order == null) return 'No active delivery.';
+    final err = await ensureNearCustomer(order);
+    if (err != null) {
+      error = err;
+      notifyListeners();
+      return err;
+    }
     reachedCustomer = true;
+    error = null;
     notifyListeners();
+    return null;
   }
 
   void _resetFlowStep() {
@@ -691,6 +732,11 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       return 'Store is still packing this order. Pick up once it is packed.';
     }
     final next = order.status == 'preparing' ? 'out_for_delivery' : 'delivered';
+    if (next == 'delivered') {
+      final nearErr = await ensureNearCustomer(order);
+      if (nearErr != null) return nearErr;
+      reachedCustomer = true;
+    }
     acting = true;
     notifyListeners();
     try {
@@ -995,14 +1041,12 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       position = pos;
       final nowInZone = isInStoreZone;
       final id = profile?.id;
-      // Auto-detect arrival at customer drop location (within 250 m).
+      // Auto-detect arrival at customer drop location.
       if (active != null &&
           active!.status == 'out_for_delivery' &&
-          !reachedCustomer) {
-        final distDrop = distanceToCustomerKm(active!);
-        if (distDrop != null && distDrop <= 0.25) {
-          reachedCustomer = true;
-        }
+          !reachedCustomer &&
+          isNearCustomer(active!)) {
+        reachedCustomer = true;
       }
       // Keep publishing while online OR while a delivery is in progress.
       final delivering = active != null &&

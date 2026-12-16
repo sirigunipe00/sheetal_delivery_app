@@ -877,9 +877,19 @@ class _ActiveOrderFlowCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 14),
+            _DistanceHint(
+              near: session.isNearCustomer(order),
+              distanceLabel: DistanceUtil.labelKm(
+                session.distanceToCustomerKm(order),
+              ),
+            ),
+            const SizedBox(height: 12),
             _GradientPillButton(
-              label: 'Reached Customer Location',
-              onPressed: session.markReachedCustomer,
+              label: session.isNearCustomer(order)
+                  ? 'Reached Customer Location'
+                  : 'Go to customer to unlock',
+              enabled: session.isNearCustomer(order),
+              onPressed: () => _confirmReachedCustomer(context),
             ),
           ],
         ),
@@ -946,15 +956,33 @@ class _ActiveOrderFlowCard extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          _DistanceHint(
+            near: session.isNearCustomer(order),
+            distanceLabel: DistanceUtil.labelKm(
+              session.distanceToCustomerKm(order),
+            ),
+          ),
           const SizedBox(height: 16),
           _GradientPillButton(
-            label: 'Handover Parcel',
+            label: session.isNearCustomer(order)
+                ? 'Handover Parcel'
+                : 'Reach customer to deliver',
             busy: session.acting,
+            enabled: session.isNearCustomer(order) && !session.acting,
             onPressed: () => _handoverParcel(context),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmReachedCustomer(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final err = await session.markReachedCustomer();
+    if (err != null) {
+      messenger.showSnackBar(SnackBar(content: Text(err)));
+    }
   }
 }
 
@@ -1116,6 +1144,57 @@ class _ChecklistItemRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DistanceHint extends StatelessWidget {
+  const _DistanceHint({
+    required this.near,
+    required this.distanceLabel,
+  });
+
+  final bool near;
+  final String? distanceLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = near
+        ? 'You are at the customer location. You can complete delivery.'
+        : distanceLabel == null
+            ? 'Move closer to the customer drop point to mark delivered.'
+            : 'Still $distanceLabel from customer. Mark delivered unlocks within 250 m.';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: near ? const Color(0xFFEAF8E8) : const Color(0xFFFFF4E8),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: near ? const Color(0xFFB7E4B0) : const Color(0xFFF3D2A8),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            near ? Icons.location_on_rounded : Icons.near_me_disabled_rounded,
+            size: 18,
+            color: near ? const Color(0xFF16A34A) : const Color(0xFFC25E00),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+                color: near ? const Color(0xFF166534) : const Color(0xFF9A4B00),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
