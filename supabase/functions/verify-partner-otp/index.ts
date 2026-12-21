@@ -151,7 +151,7 @@ Deno.serve(async (req) => {
     }
 
     const email = syntheticEmail(phone10);
-    await admin.auth.admin.updateUserById(driver.id, {
+    const updated = await admin.auth.admin.updateUserById(driver.id, {
       email,
       email_confirm: true,
       user_metadata: {
@@ -160,6 +160,12 @@ Deno.serve(async (req) => {
         role: "driver",
       },
     });
+    if (updated.error) {
+      return json(
+        { error: updated.error.message ?? "Could not start session." },
+        500,
+      );
+    }
 
     await admin
       .from("drivers")
@@ -193,6 +199,9 @@ Deno.serve(async (req) => {
     }
 
     const session = verified.data.session;
+    if (!session.user?.id || session.user.id !== driver.id) {
+      return json({ error: "Could not start partner session." }, 500);
+    }
     return json({
       ok: true,
       purpose: "login",

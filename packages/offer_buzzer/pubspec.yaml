@@ -1,0 +1,21 @@
+name: offer_buzzer
+description: Native looping store buzzer for closed or background delivery offers.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: in.easycloud.offer_buzzer
+        pluginClass: OfferBuzzerPlugin
+      ios:
+        pluginClass: OfferBuzzerPlugin

@@ -60,6 +60,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     );
 
     if (type == 'delivery_assigned') {
+      await OfferAlertService.instance.stopForegroundRing();
       await OfferAlertService.instance.showAssignedOrder(
         order: order,
         store: store,
@@ -74,6 +75,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       distanceToCustomerKm: _nonEmpty(data['distance_to_customer_km']),
       tripDistanceKm: _nonEmpty(data['trip_distance_km']),
     );
+    await OfferAlertService.instance.startBackgroundRing();
   } catch (e) {
     debugPrint('[FCM background] $e');
   }

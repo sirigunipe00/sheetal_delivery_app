@@ -9,8 +9,18 @@ String greetingForNow() {
 
 String formatWhen(DateTime time) {
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   final local = time.toLocal();
   final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
@@ -39,7 +49,10 @@ String explainError(Object error) {
   final raw = error.toString();
   var text = raw
       .replaceFirst('Exception: ', '')
-      .replaceFirst(RegExp(r'^PostgrestException\(message:\s*', caseSensitive: false), '')
+      .replaceFirst(
+        RegExp(r'^PostgrestException\(message:\s*', caseSensitive: false),
+        '',
+      )
       .replaceFirst(RegExp(r',\s*code:.*\)$'), '')
       .replaceAll(RegExp(r"^'|'$"), '')
       .trim();
@@ -65,10 +78,12 @@ String explainError(Object error) {
   if (lower.contains('customer delivery code is not set')) {
     return 'Customer code is not set yet. Ask them to open the Sheetal app.';
   }
-  if (lower.contains('invalid login') || lower.contains('invalid credentials')) {
+  if (lower.contains('invalid login') ||
+      lower.contains('invalid credentials')) {
     return 'Wrong email or password.';
   }
-  if (lower.contains('already registered') || lower.contains('already been registered')) {
+  if (lower.contains('already registered') ||
+      lower.contains('already been registered')) {
     return 'This email is already registered. Log in instead.';
   }
   if (lower.contains('pgrst205') ||
@@ -86,7 +101,10 @@ String explainError(Object error) {
       lower.contains('handshakeexception') ||
       lower.contains('connection terminated during handshake') ||
       lower.contains('connection closed before full header') ||
-      lower.contains('clientexception')) {
+      lower.contains('clientexception') ||
+      lower.contains('authretryablefetchexception') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('timed out')) {
     return 'Could not reach Sheetal servers. Check Wi‑Fi/mobile data and try again.';
   }
   // Hide leftover Postgrest noise if anything remains.

@@ -800,6 +800,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "9.5.0"
+  offer_buzzer:
+    dependency: "direct main"
+    description:
+      path: "packages/offer_buzzer"
+      relative: true
+    source: path
+    version: "1.0.0"
   package_config:
     dependency: transitive
     description:

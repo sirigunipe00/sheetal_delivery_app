@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
-import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/external_links.dart';
 import 'package:sheetal_driver_app/core/format.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
@@ -27,19 +26,37 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   DeliveryOrder? _hydrated;
   Timer? _packingPoll;
   final _deliveryPin = TextEditingController();
-  bool _refreshingPickupOtp = false;
+  bool _generatingPickupOtp = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _hydrate());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _hydrate();
+      _ensurePickupCodeIfNeeded();
+    });
     _packingPoll = Timer.periodic(const Duration(seconds: 8), (_) {
       if (!mounted) return;
       final order = _live();
       if (order.status == 'preparing') {
         DriverScope.of(context).refresh();
       }
+      _ensurePickupCodeIfNeeded();
     });
+  }
+
+  void _ensurePickupCodeIfNeeded() {
+    if (!mounted) return;
+    final session = DriverScope.of(context);
+    final order = _live();
+    final mine = order.driverId != null && order.driverId == session.profile?.id;
+    if (!mine || order.status != 'preparing' || !order.isPacked) return;
+    final code =
+        (session.active?.id == order.id ? session.active?.pickupOtp : order.pickupOtp)
+                ?.trim() ??
+            '';
+    if (code.length == 4 || _generatingPickupOtp) return;
+    _generatePickupOtp();
   }
 
   @override
@@ -49,12 +66,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _refreshPickupOtp() async {
-    setState(() => _refreshingPickupOtp = true);
+  Future<void> _generatePickupOtp() async {
+    setState(() => _generatingPickupOtp = true);
     try {
       await DriverScope.of(context).refreshPickupOtp();
     } finally {
-      if (mounted) setState(() => _refreshingPickupOtp = false);
+      if (mounted) setState(() => _generatingPickupOtp = false);
     }
   }
 
@@ -128,7 +145,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     required bool showDeliveryPin,
     required bool waitingForPacking,
     required String? pickupOtp,
-    required bool nearCustomer,
   }) {
     if (bottomLabel != null) {
       return FilledButton(
@@ -171,15 +187,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (showPickupOtp) {
       return _DetailPickupOtpBar(
         otp: pickupOtp,
-        refreshing: _refreshingPickupOtp,
-        onRefresh: _refreshPickupOtp,
+        generating: _generatingPickupOtp,
       );
     }
     if (showDeliveryPin) {
       return _DetailDeliveryPinBar(
         controller: _deliveryPin,
         busy: session.acting,
-        enabled: nearCustomer,
+        enabled: true,
         onConfirm: () => _confirmDeliveryPin(order),
       );
     }
@@ -197,20 +212,19 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final mine = order.driverId != null && order.driverId == session.profile?.id;
     final pickupPhase = _isPickupPhase(order);
     final waitingForPacking = mine && order.status == 'preparing' && !order.isPacked;
-    final nearCustomer = session.isNearCustomer(order);
-    final showDeliveryPin = mine &&
-        order.status == 'out_for_delivery' &&
-        (nearCustomer || session.reachedCustomer);
+    final showDeliveryPin = mine && order.status == 'out_for_delivery';
     final showPickupOtp =
         mine && order.status == 'preparing' && !waitingForPacking;
-    final distanceToDrop = DistanceUtil.labelKm(
-      session.distanceToCustomerKm(order),
-    );
     final bottomLabel = !mine && order.isAvailable ? 'Accept order' : null;
     final pickupOtp =
         session.active?.id == order.id
             ? session.active?.pickupOtp
             : order.pickupOtp;
+    if (showPickupOtp && (pickupOtp?.trim().length ?? 0) != 4) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _ensurePickupCodeIfNeeded();
+      });
+    }
 
     final mapAddress = pickupPhase && mine
         ? store.address
@@ -233,9 +247,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       ? 'Step 1 · Store is packing your order'
                       : 'Step 1 · Pickup OTP at store',
               body: !pickupPhase
-                  ? (showDeliveryPin
-                      ? 'Ask the customer for their 4-digit delivery code and confirm below.'
-                      : 'Navigate to the customer. Delivery code unlocks within 250 m of the drop${distanceToDrop == null ? '' : ' · $distanceToDrop away'}.')
+                  ? 'Ask the customer for their 4-digit delivery code and confirm below.'
                   : waitingForPacking
                       ? 'Head to the store now. Your pickup OTP appears when packing is done.'
                       : 'Tell your pickup OTP to the store manager. Pickup completes when they verify it.',
@@ -472,7 +484,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   showDeliveryPin: showDeliveryPin,
                   waitingForPacking: waitingForPacking,
                   pickupOtp: pickupOtp,
-                  nearCustomer: nearCustomer,
                 ),
               ),
             ),
@@ -483,13 +494,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 class _DetailPickupOtpBar extends StatelessWidget {
   const _DetailPickupOtpBar({
     required this.otp,
-    required this.refreshing,
-    required this.onRefresh,
+    required this.generating,
   });
 
   final String? otp;
-  final bool refreshing;
-  final VoidCallback onRefresh;
+  final bool generating;
 
   @override
   Widget build(BuildContext context) {
@@ -523,14 +532,20 @@ class _DetailPickupOtpBar extends StatelessWidget {
               color: code.isEmpty ? AppColors.muted : AppColors.primary,
             ),
           ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: refreshing ? null : onRefresh,
-            icon: refreshing
-                ? const DeliveryLoader.compact(size: 16)
-                : const Icon(Icons.refresh_rounded, size: 18),
-            label: Text(refreshing ? 'Refreshing…' : 'Refresh code'),
-          ),
+          if (code.isEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              generating
+                  ? 'Generating your pickup code…'
+                  : 'Your pickup code will appear here shortly.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.muted,
+              ),
+            ),
+          ],
         ],
       ),
     );

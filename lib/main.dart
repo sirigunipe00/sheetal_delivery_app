@@ -59,5 +59,14 @@ Future<void> _bootstrap(DriverSession session) async {
     }
   });
 
+  // Cold start can restore an expired access token before the refresh finishes.
+  // Refresh first so the partner profile query is authenticated.
+  final current = Supabase.instance.client.auth.currentSession;
+  if (current != null && current.isExpired) {
+    try {
+      await Supabase.instance.client.auth.refreshSession();
+    } catch (_) {}
+  }
+
   await session.restore();
 }

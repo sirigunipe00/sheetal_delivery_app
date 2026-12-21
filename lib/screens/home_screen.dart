@@ -861,123 +861,16 @@ class _ActiveOrderFlowCardState extends State<_ActiveOrderFlowCard> {
             const SizedBox(height: 16),
             _PickupOtpBlock(
               otp: session.active?.pickupOtp ?? order.pickupOtp,
-              refreshing: _refreshingPickupOtp,
-              onRefresh: _refreshPickupOtp,
+              generating: _refreshingPickupOtp,
             ),
           ],
         ),
       );
     }
 
-    // Step E1: Out for delivery -> Navigating to customer drop
-    if (!session.reachedCustomer) {
-      return _FlowCardShell(
-        badgeText: 'OUT FOR DELIVERY · ORDER ${order.shortNumber}',
-        earning: earning,
-        child: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE5DFEC)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    order.customerName,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF1E1330),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    order.address,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      height: 1.35,
-                      color: Color(0xFF6B627B),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => ExternalLinks.navigate(
-                            order,
-                            originLat: session.position?.latitude,
-                            originLng: session.position?.longitude,
-                          ),
-                          icon: const Icon(Icons.navigation_outlined, size: 17),
-                          label: const Text('Navigate'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.primary,
-                            side: const BorderSide(color: Color(0xFFE5DFEC)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () =>
-                              ExternalLinks.call(order.customerPhone),
-                          icon: const Icon(Icons.call_outlined, size: 17),
-                          label: const Text('Call'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.primary,
-                            side: const BorderSide(color: Color(0xFFE5DFEC)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            _DistanceHint(
-              near: session.isNearCustomer(order),
-              distanceLabel: DistanceUtil.labelKm(
-                session.distanceToCustomerKm(order),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _GradientPillButton(
-              label: session.isNearCustomer(order)
-                  ? 'Reached Customer Location'
-                  : 'Go to customer to unlock',
-              enabled: session.isNearCustomer(order),
-              onPressed: () => _confirmReachedCustomer(context),
-            ),
-            if (session.isNearCustomer(order)) ...[
-              const SizedBox(height: 16),
-              _DeliveryPinBlock(
-                controller: _deliveryPin,
-                busy: session.acting,
-                enabled: true,
-                onConfirm: () => _confirmDeliveryPin(context),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    // Step E2: AT CUSTOMER LOCATION -> delivery PIN
+    // Out for delivery: verify customer 4-digit code to complete handover.
     return _FlowCardShell(
-      badgeText: 'AT CUSTOMER LOCATION',
+      badgeText: 'OUT FOR DELIVERY · ORDER ${order.shortNumber}',
       earning: earning,
       child: Column(
         children: [
@@ -989,90 +882,98 @@ class _ActiveOrderFlowCardState extends State<_ActiveOrderFlowCard> {
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: const Color(0xFFE5DFEC)),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Handover Parcel · Order ${order.shortNumber}',
-                        style: const TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E1330),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        order.address,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          height: 1.35,
-                          color: Color(0xFF6B627B),
-                        ),
-                      ),
-                    ],
+                Text(
+                  'Handover Parcel · Order ${order.shortNumber}',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1E1330),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Call customer',
-                  onPressed: () => ExternalLinks.call(order.customerPhone),
-                  icon: const Icon(Icons.call_rounded, color: AppColors.primary),
+                const SizedBox(height: 4),
+                Text(
+                  order.customerName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1E1330),
+                  ),
                 ),
-                IconButton(
-                  tooltip: 'Navigate to drop',
-                  onPressed: () => ExternalLinks.navigate(
-                    order,
-                    originLat: session.position?.latitude,
-                    originLng: session.position?.longitude,
+                const SizedBox(height: 4),
+                Text(
+                  order.address,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    height: 1.35,
+                    color: Color(0xFF6B627B),
                   ),
-                  icon: const Icon(
-                    Icons.navigation_rounded,
-                    color: AppColors.primary,
-                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => ExternalLinks.navigate(
+                          order,
+                          originLat: session.position?.latitude,
+                          originLng: session.position?.longitude,
+                        ),
+                        icon: const Icon(Icons.navigation_outlined, size: 17),
+                        label: const Text('Navigate'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: const BorderSide(color: Color(0xFFE5DFEC)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            ExternalLinks.call(order.customerPhone),
+                        icon: const Icon(Icons.call_outlined, size: 17),
+                        label: const Text('Call'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: const BorderSide(color: Color(0xFFE5DFEC)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          _DistanceHint(
-            near: session.isNearCustomer(order),
-            distanceLabel: DistanceUtil.labelKm(
-              session.distanceToCustomerKm(order),
             ),
           ),
           const SizedBox(height: 16),
           _DeliveryPinBlock(
             controller: _deliveryPin,
             busy: session.acting,
-            enabled: session.isNearCustomer(order),
+            enabled: true,
             onConfirm: () => _confirmDeliveryPin(context),
           ),
         ],
       ),
     );
   }
-
-  Future<void> _confirmReachedCustomer(BuildContext context) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final err = await session.markReachedCustomer();
-    if (err != null) {
-      messenger.showSnackBar(SnackBar(content: Text(err)));
-    }
-  }
 }
 
 class _PickupOtpBlock extends StatelessWidget {
   const _PickupOtpBlock({
     required this.otp,
-    required this.refreshing,
-    required this.onRefresh,
+    required this.generating,
   });
 
   final String? otp;
-  final bool refreshing;
-  final VoidCallback onRefresh;
+  final bool generating;
 
   @override
   Widget build(BuildContext context) {
@@ -1113,7 +1014,9 @@ class _PickupOtpBlock extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             code.isEmpty
-                ? 'Tap Refresh code to generate your pickup code.'
+                ? (generating
+                    ? 'Generating your pickup code…'
+                    : 'Your pickup code will appear here shortly.')
                 : 'After the store verifies this code, pickup is confirmed automatically.',
             textAlign: TextAlign.center,
             style: const TextStyle(
@@ -1121,25 +1024,6 @@ class _PickupOtpBlock extends StatelessWidget {
               height: 1.35,
               fontWeight: FontWeight.w600,
               color: Color(0xFF6B627B),
-            ),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: refreshing ? null : onRefresh,
-            icon: refreshing
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: DeliveryLoader.compact(size: 16),
-                  )
-                : const Icon(Icons.refresh_rounded, size: 18),
-            label: Text(refreshing ? 'Refreshing…' : 'Refresh code'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.primary,
-              side: const BorderSide(color: Color(0xFFE5B8D4)),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
             ),
           ),
         ],
@@ -1208,18 +1092,6 @@ class _DeliveryPinBlock extends StatelessWidget {
             ),
           ),
         ),
-        if (!enabled) ...[
-          const SizedBox(height: 8),
-          const Text(
-            'Move within 250 m of the customer to enter the code.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFFC25E00),
-            ),
-          ),
-        ],
         const SizedBox(height: 12),
         _GradientPillButton(
           label: 'Confirm delivery',
@@ -1390,57 +1262,6 @@ class _ChecklistItemRow extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _DistanceHint extends StatelessWidget {
-  const _DistanceHint({
-    required this.near,
-    required this.distanceLabel,
-  });
-
-  final bool near;
-  final String? distanceLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = near
-        ? 'You are at the customer location. You can complete delivery.'
-        : distanceLabel == null
-            ? 'Move closer to the customer drop point to mark delivered.'
-            : 'Still $distanceLabel from customer. Mark delivered unlocks within 250 m.';
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: near ? const Color(0xFFEAF8E8) : const Color(0xFFFFF4E8),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: near ? const Color(0xFFB7E4B0) : const Color(0xFFF3D2A8),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            near ? Icons.location_on_rounded : Icons.near_me_disabled_rounded,
-            size: 18,
-            color: near ? const Color(0xFF16A34A) : const Color(0xFFC25E00),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                height: 1.3,
-                color: near ? const Color(0xFF166534) : const Color(0xFF9A4B00),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

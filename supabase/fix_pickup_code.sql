@@ -161,7 +161,7 @@ begin
   end if;
 
   if v_order.pickup_otp is null or length(trim(v_order.pickup_otp)) <> 4 then
-    raise exception 'Partner has no pickup code yet. Ask them to open the delivery app and tap Refresh code.';
+    raise exception 'Partner has no pickup code yet. Ask them to open the delivery app so the code can appear.';
   end if;
 
   if trim(v_order.pickup_otp) <> v_otp then

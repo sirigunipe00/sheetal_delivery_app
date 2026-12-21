@@ -24,9 +24,9 @@
 		</dict>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Sheetal Partner uses your location while you are online so new deliveries can be routed to you and shown against the customer drop point.</string>
+	<string>Sheetal Partner uses your location while you are online so new deliveries can be routed to you and shown on the customer live map.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Sheetal Partner uses your location while you are online so new deliveries can be routed to you and shown against the customer drop point.</string>
+	<string>Sheetal Partner keeps sharing your live location during an active delivery so the customer can see you on the map even if you leave the app.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -72,6 +72,7 @@
 	<array>
 		<string>remote-notification</string>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>FirebaseAppDelegateProxyEnabled</key>
 	<true/>

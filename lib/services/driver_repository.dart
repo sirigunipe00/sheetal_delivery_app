@@ -24,9 +24,35 @@ class DriverRepository {
   SupabaseClient get _db => _client ?? Supabase.instance.client;
 
   Future<DriverProfile?> fetchProfile(String id) async {
-    final row = await _db.from('drivers').select().eq('id', id).maybeSingle();
-    if (row == null) return null;
-    return DriverProfile.fromMap(row);
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        // Always read the signed-in partner row. A stale/mismatched id plus RLS
+        // looks exactly like "no profile" and traps the APK on setup.
+        final uid = _db.auth.currentUser?.id ?? id;
+        final row = await _db
+            .from('drivers')
+            .select()
+            .eq('id', uid)
+            .maybeSingle();
+        if (row == null) {
+          if (attempt < 2) {
+            await Future<void>.delayed(
+              Duration(milliseconds: 350 * (attempt + 1)),
+            );
+            continue;
+          }
+          return null;
+        }
+        return DriverProfile.fromMap(Map<String, dynamic>.from(row));
+      } catch (failure) {
+        lastError = failure;
+        if (attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 350 * (attempt + 1)));
+      }
+    }
+    if (lastError != null) throw lastError;
+    return null;
   }
 
   Future<List<StoreOption>> fetchActiveStores() async {
@@ -65,7 +91,8 @@ class DriverRepository {
       'vehicle_number': vehicleNumber,
       'vehicle_type': vehicleType,
       'licence_number': licenceNumber,
-      if (panNumber.trim().isNotEmpty) 'pan_number': panNumber.trim().toUpperCase(),
+      if (panNumber.trim().isNotEmpty)
+        'pan_number': panNumber.trim().toUpperCase(),
       'address': address,
       'emergency_contact': emergencyContact,
       if (warehouseId != null && warehouseId.isNotEmpty)
@@ -97,10 +124,7 @@ class DriverRepository {
   }
 
   /// SMS OTP for partner login or registration (`purpose`: login | register).
-  Future<void> requestPhoneOtp(
-    String phone, {
-    String purpose = 'login',
-  }) async {
+  Future<void> requestPhoneOtp(String phone, {String purpose = 'login'}) async {
     try {
       final res = await _db.functions.invoke(
         'request-partner-otp',
@@ -153,15 +177,24 @@ class DriverRepository {
         throw Exception(_edgeError(data, res.status, 'Could not verify OTP'));
       }
       final refresh = data['refresh_token']?.toString();
+      final access = data['access_token']?.toString();
       if (refresh == null || refresh.isEmpty) {
         throw Exception('Could not start session. Please try again.');
       }
-      await _db.auth.setSession(refresh);
-      final id = data['user_id']?.toString() ?? _db.auth.currentUser?.id;
-      if (id == null || id.isEmpty) {
+      await _db.auth.setSession(
+        refresh,
+        accessToken: (access != null && access.isNotEmpty) ? access : null,
+      );
+      final sessionId = _db.auth.currentUser?.id;
+      final driverId = data['user_id']?.toString();
+      if (sessionId == null || sessionId.isEmpty) {
         throw Exception('Could not sign in.');
       }
-      return id;
+      if (driverId != null && driverId.isNotEmpty && driverId != sessionId) {
+        await _db.auth.signOut();
+        throw Exception('Could not start partner session. Please try again.');
+      }
+      return sessionId;
     } on FunctionException catch (e) {
       throw Exception(_edgeError(e.details, e.status, 'Could not verify OTP'));
     }
@@ -215,10 +248,7 @@ class DriverRepository {
   }
 
   @Deprecated('Use verifyRegisterPhoneOtp / loginWithPhoneOtp')
-  Future<void> verifyPhoneOtp({
-    required String phone,
-    required String code,
-  }) =>
+  Future<void> verifyPhoneOtp({required String phone, required String code}) =>
       verifyRegisterPhoneOtp(phone: phone, code: code).then((_) {});
 
   Future<void> saveVehicle({
@@ -247,9 +277,12 @@ class DriverRepository {
     await _db.from('driver_payout_details').upsert({
       'driver_id': driverId,
       'upi_id': upiId.trim().isEmpty ? null : upiId.trim(),
-      'account_holder': accountHolder.trim().isEmpty ? null : accountHolder.trim(),
-      'account_number':
-          accountNumber.trim().isEmpty ? null : accountNumber.trim(),
+      'account_holder': accountHolder.trim().isEmpty
+          ? null
+          : accountHolder.trim(),
+      'account_number': accountNumber.trim().isEmpty
+          ? null
+          : accountNumber.trim(),
       'ifsc': ifsc.trim().isEmpty ? null : ifsc.trim().toUpperCase(),
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     });
@@ -268,7 +301,9 @@ class DriverRepository {
         : 'jpg';
     final path = '$driverId/$docType.$ext';
     final bytes = await file.readAsBytes();
-    await _db.storage.from('driver-documents').uploadBinary(
+    await _db.storage
+        .from('driver-documents')
+        .uploadBinary(
           path,
           bytes,
           fileOptions: FileOptions(
@@ -315,8 +350,12 @@ class DriverRepository {
       'latitude': ?latitude,
       'longitude': ?longitude,
     };
-    final row =
-        await _db.from('drivers').update(payload).eq('id', id).select().single();
+    final row = await _db
+        .from('drivers')
+        .update(payload)
+        .eq('id', id)
+        .select()
+        .single();
     return DriverProfile.fromMap(row);
   }
 
@@ -325,11 +364,14 @@ class DriverRepository {
     required double latitude,
     required double longitude,
   }) async {
-    await _db.from('drivers').update({
-      'latitude': latitude,
-      'longitude': longitude,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', id);
+    await _db
+        .from('drivers')
+        .update({
+          'latitude': latitude,
+          'longitude': longitude,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', id);
   }
 
   /// Persist / clear the device FCM token used for nearby order pushes.
@@ -337,10 +379,13 @@ class DriverRepository {
     required String driverId,
     required String? token,
   }) async {
-    await _db.from('drivers').update({
-      'fcm_token': token,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', driverId);
+    await _db
+        .from('drivers')
+        .update({
+          'fcm_token': token,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', driverId);
   }
 
   Future<List<DeliveryOrder>> fetchPlaced({String? warehouseId}) {
@@ -361,18 +406,22 @@ class DriverRepository {
   }
 
   Future<List<DeliveryOrder>> fetchActive(String driverId) {
-    return _orders((query) => query
-        .eq('driver_id', driverId)
-        .inFilter('status', ['preparing', 'out_for_delivery'])
-        .order('created_at', ascending: false));
+    return _orders(
+      (query) => query
+          .eq('driver_id', driverId)
+          .inFilter('status', ['preparing', 'out_for_delivery'])
+          .order('created_at', ascending: false),
+    );
   }
 
   Future<List<DeliveryOrder>> fetchHistory(String driverId) {
-    return _orders((query) => query
-        .eq('driver_id', driverId)
-        .eq('status', 'delivered')
-        .order('updated_at', ascending: false)
-        .limit(200));
+    return _orders(
+      (query) => query
+          .eq('driver_id', driverId)
+          .eq('status', 'delivered')
+          .order('updated_at', ascending: false)
+          .limit(200),
+    );
   }
 
   Future<DeliveryOrder?> fetchOrder(String id) async {
@@ -474,7 +523,9 @@ class DriverRepository {
     try {
       final row = await _db
           .from('warehouses')
-          .select('id, code, name, phone, address, city, pincode, latitude, longitude')
+          .select(
+            'id, code, name, phone, address, city, pincode, latitude, longitude',
+          )
           .eq('id', warehouseId)
           .maybeSingle();
       if (row == null) return null;
@@ -510,8 +561,11 @@ class DriverRepository {
 
   Future<DeliveryStore> fetchStore() async {
     try {
-      final row =
-          await _db.from('delivery_stores').select().eq('id', 1).maybeSingle();
+      final row = await _db
+          .from('delivery_stores')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
       if (row == null) return DeliveryStore.fallback;
       return DeliveryStore.fromMap(row);
     } catch (_) {
@@ -524,21 +578,31 @@ class DriverRepository {
     required String driverId,
     required String status,
   }) async {
-    await _db.from('orders').update({
-      'status': status,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', orderId).eq('driver_id', driverId);
+    await _db
+        .from('orders')
+        .update({
+          'status': status,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', orderId)
+        .eq('driver_id', driverId);
   }
 
   Future<void> release(String orderId, String driverId) async {
-    await _db.from('orders').update({
-      'driver_id': null,
-      'status': 'placed',
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', orderId).eq('driver_id', driverId);
+    await _db
+        .from('orders')
+        .update({
+          'driver_id': null,
+          'status': 'placed',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', orderId)
+        .eq('driver_id', driverId);
   }
 
-  Future<List<DeliveryOrder>> _orders(dynamic Function(dynamic query) apply) async {
+  Future<List<DeliveryOrder>> _orders(
+    dynamic Function(dynamic query) apply,
+  ) async {
     try {
       final data = await apply(_db.from('orders').select('*, order_items(*)'));
       return _asOrders(data);

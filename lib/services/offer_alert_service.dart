@@ -4,6 +4,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:offer_buzzer/offer_buzzer.dart';
 import 'package:sheetal_driver_app/models/delivery_order.dart';
 import 'package:sheetal_driver_app/models/delivery_store.dart';
 
@@ -26,9 +27,12 @@ class OfferAlertService {
   OfferAlertService._();
   static final OfferAlertService instance = OfferAlertService._();
 
-  static const channelId = 'delivery_offers_alert';
+  /// New id required — Android never updates sound on an existing channel.
+  static const channelId = 'delivery_offers_buzzer';
+  static const _legacyChannelId = 'delivery_offers_alert';
   static const _notifId = 71001;
   static const _buzzerAsset = 'sounds/store_buzzer.wav';
+  static const _buzzerSound = RawResourceAndroidNotificationSound('store_buzzer');
 
   final _plugin = FlutterLocalNotificationsPlugin();
   final AudioPlayer _buzzer = AudioPlayer();
@@ -63,13 +67,24 @@ class OfferAlertService {
       await androidPlugin?.createNotificationChannel(
         AndroidNotificationChannel(
           channelId,
-          'Delivery offers (alert)',
-          description: 'Loud alerts for new nearby delivery requests',
+          'Delivery offers',
+          description: 'Store buzzer alerts for new nearby delivery requests',
           importance: Importance.max,
           playSound: true,
+          sound: _buzzerSound,
           enableVibration: true,
           audioAttributesUsage: AudioAttributesUsage.alarm,
           vibrationPattern: Int64List.fromList([0, 600, 400, 600, 400, 800]),
+        ),
+      );
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _legacyChannelId,
+          'Delivery offers (alert)',
+          description: 'Muted — use Delivery offers instead',
+          importance: Importance.none,
+          playSound: false,
+          enableVibration: false,
         ),
       );
       await _prepareBuzzer();
@@ -146,14 +161,15 @@ class OfferAlertService {
 
     final android = AndroidNotificationDetails(
       channelId,
-      'Delivery offers (alert)',
-      channelDescription: 'Loud alerts for new nearby delivery requests',
+      'Delivery offers',
+      channelDescription: 'Store buzzer alerts for new nearby delivery requests',
       importance: Importance.max,
       priority: Priority.max,
       category: AndroidNotificationCategory.call,
       fullScreenIntent: true,
       visibility: NotificationVisibility.public,
       playSound: true,
+      sound: _buzzerSound,
       enableVibration: true,
       vibrationPattern: Int64List.fromList([0, 600, 400, 600, 400, 800]),
       audioAttributesUsage: AudioAttributesUsage.alarm,
@@ -233,14 +249,15 @@ class OfferAlertService {
 
     final android = AndroidNotificationDetails(
       channelId,
-      'Delivery offers (alert)',
-      channelDescription: 'Loud alerts for new nearby delivery requests',
+      'Delivery offers',
+      channelDescription: 'Store buzzer alerts for new nearby delivery requests',
       importance: Importance.max,
       priority: Priority.max,
       category: AndroidNotificationCategory.message,
       fullScreenIntent: true,
       visibility: NotificationVisibility.public,
       playSound: true,
+      sound: _buzzerSound,
       enableVibration: true,
       vibrationPattern: Int64List.fromList([0, 600, 400, 600]),
       audioAttributesUsage: AudioAttributesUsage.notification,
@@ -279,6 +296,7 @@ class OfferAlertService {
     if (_ringing) return;
     _ringing = true;
     await HapticFeedback.heavyImpact();
+    await _stopNativeBuzzer();
     try {
       await _prepareBuzzer();
       await _buzzer.stop();
@@ -295,12 +313,33 @@ class OfferAlertService {
     }
   }
 
+  /// Closed / background: keep looping even after the FCM isolate exits.
+  Future<void> startBackgroundRing() async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await OfferBuzzer.start();
+        return;
+      } catch (e) {
+        debugPrint('[OfferAlert] native buzzer start failed: $e');
+      }
+    }
+    await startForegroundRing();
+  }
+
   Future<void> stopForegroundRing() async {
     _ringing = false;
     _ringTimer?.cancel();
     _ringTimer = null;
+    await _stopNativeBuzzer();
     try {
       await _buzzer.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _stopNativeBuzzer() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await OfferBuzzer.stop();
     } catch (_) {}
   }
 

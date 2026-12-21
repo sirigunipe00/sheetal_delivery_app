@@ -166,7 +166,7 @@ class SetupScreen extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 session.error ??
-                    'Run supabase/create_delivery_schema.sql in the Supabase SQL editor, then retry.',
+                    'Could not load your partner account. Check internet and tap Retry, or log out and sign in again.',
                 style: const TextStyle(
                   color: AppColors.muted,
                   height: 1.4,

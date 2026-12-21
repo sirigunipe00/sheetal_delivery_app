@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,13 +11,14 @@ import 'package:sheetal_driver_app/models/delivery_store.dart';
 import 'package:sheetal_driver_app/models/driver_profile.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/services/driver_repository.dart';
+import 'package:sheetal_driver_app/services/live_location_publisher.dart';
 import 'package:sheetal_driver_app/services/offer_alert_service.dart';
 import 'package:sheetal_driver_app/services/push_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   DriverSession({DriverRepository? repository})
-      : _repo = repository ?? DriverRepository() {
+    : _repo = repository ?? DriverRepository() {
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -42,15 +44,19 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   DeliveryOrder? active;
   List<DeliveryOrder> history = [];
   DeliveryOrder? incoming;
+
   /// Driver's assigned/selected store (from registration `warehouse_id`).
   DeliveryStore? assignedStore;
+
   /// Pickup / store details for the active or incoming offer.
   DeliveryStore? store;
   DeliveryStore? incomingStore;
+
   /// Step state for the active delivery flow on Home screen.
   bool reachedStore = false;
   bool reachedCustomer = false;
   final Set<int> checkedItemIndices = {};
+
   /// After accept (esp. from notification), Shell opens in-app order details.
   bool pendingOpenActiveDelivery = false;
 
@@ -60,9 +66,11 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   RealtimeChannel? _channel;
   StreamSubscription<Position>? _positionSub;
   bool _listening = false;
+  bool _backgroundTracking = false;
 
   bool get isOnline => profile?.isOnline ?? false;
   bool get canGoOnline => profile?.canGoOnline ?? false;
+
   /// True while a delivery is assigned / in progress (cannot go offline).
   bool get hasActiveDelivery => active != null;
   bool get canGoOffline => !hasActiveDelivery;
@@ -123,13 +131,15 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
 
   int get deliveriesToday => history
       .where(
-        (order) => isSameDay(order.updatedAt ?? order.createdAt, DateTime.now()),
+        (order) =>
+            isSameDay(order.updatedAt ?? order.createdAt, DateTime.now()),
       )
       .length;
 
   int get earningsToday => history
       .where(
-        (order) => isSameDay(order.updatedAt ?? order.createdAt, DateTime.now()),
+        (order) =>
+            isSameDay(order.updatedAt ?? order.createdAt, DateTime.now()),
       )
       .fold(0, (sum, order) => sum + earningForOrder(order));
 
@@ -234,27 +244,50 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   /// Rebuild listeners without changing session data (e.g. password recovery UI).
   void refreshUi() => notifyListeners();
 
+  Future<void> _ensureFreshSession() async {
+    final current = _db.auth.currentSession;
+    if (current == null || !current.isExpired) return;
+    try {
+      await _db.auth.refreshSession();
+    } catch (_) {
+      // restore() will surface the profile/network error if refresh failed.
+    }
+  }
+
+  Future<void> _loadSignedInPartner() async {
+    final user = _db.auth.currentUser;
+    userId = user?.id;
+    if (userId == null) {
+      profile = null;
+      return;
+    }
+    // Password-recovery deep link creates a temporary session — do not
+    // enter the normal online / home flow until a new password is saved.
+    if (PasswordRecoveryGate.isActive) {
+      return;
+    }
+    profile = await _repo.fetchProfile(userId!);
+    if (profile == null) {
+      error =
+          'Could not load your partner account. Check internet and tap Retry, or log out and sign in again.';
+      return;
+    }
+    error = null;
+    await _loadAssignedStore();
+    if (profile!.isApproved) {
+      unawaited(PushService.instance.syncToken(userId!));
+    }
+    if (profile!.isApproved && profile!.isOnline) {
+      await setOnline(true);
+    } else if (profile!.isApproved) {
+      await _refreshActive();
+    }
+  }
+
   Future<void> restore() async {
     try {
-      final user = _db.auth.currentUser;
-      userId = user?.id;
-      if (userId != null) {
-        // Password-recovery deep link creates a temporary session — do not
-        // enter the normal online / home flow until a new password is saved.
-        if (PasswordRecoveryGate.isActive) {
-          return;
-        }
-        profile = await _repo.fetchProfile(userId!);
-        await _loadAssignedStore();
-        if (profile != null && profile!.isApproved) {
-          unawaited(PushService.instance.syncToken(userId!));
-        }
-        if (profile?.isApproved == true && profile?.isOnline == true) {
-          await setOnline(true);
-        } else if (profile != null && profile!.isApproved) {
-          await _refreshActive();
-        }
-      }
+      await _ensureFreshSession();
+      await _loadSignedInPartner();
     } catch (failure) {
       error = explainError(failure);
     } finally {
@@ -280,17 +313,12 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> reloadProfile() async {
-    final id = userId;
-    if (id == null) return;
     busy = true;
     error = null;
     notifyListeners();
     try {
-      profile = await _repo.fetchProfile(id);
-      if (profile == null) {
-        error =
-            'No partner profile yet. Run supabase/create_delivery_schema.sql in the Supabase SQL editor, then tap Retry.';
-      }
+      await _ensureFreshSession();
+      await _loadSignedInPartner();
     } catch (failure) {
       error = explainError(failure);
     } finally {
@@ -375,17 +403,13 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<List<StoreOption>> fetchActiveStores() => _repo.fetchActiveStores();
 
-  Future<void> sendPhoneOtp(
-    String phone, {
-    String purpose = 'login',
-  }) =>
+  Future<void> sendPhoneOtp(String phone, {String purpose = 'login'}) =>
       _repo.requestPhoneOtp(phone, purpose: purpose);
 
   Future<String> verifyRegisterPhoneOtp({
     required String phone,
     required String code,
-  }) =>
-      _repo.verifyRegisterPhoneOtp(phone: phone, code: code);
+  }) => _repo.verifyRegisterPhoneOtp(phone: phone, code: code);
 
   /// Mobile OTP login (replaces email/password).
   Future<void> loginWithPhoneOtp({
@@ -408,7 +432,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         await _db.auth.signOut();
         userId = null;
         throw Exception(
-          'This number is not a delivery partner. Register a partner account.',
+          'Could not load this partner account. Please try again.',
         );
       }
       await _loadAssignedStore();
@@ -428,10 +452,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   @Deprecated('Use loginWithPhoneOtp')
-  Future<void> login({
-    required String email,
-    required String password,
-  }) async {
+  Future<void> login({required String email, required String password}) async {
     busy = true;
     error = null;
     notifyListeners();
@@ -475,6 +496,8 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> logout() async {
     final current = profile;
     _listening = false;
+    active = null;
+    await LiveLocationPublisher.stop();
     await _stopLive();
     if (current != null) {
       try {
@@ -507,8 +530,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     if (current == null || busy) return;
     error = null;
     if (!online && hasActiveDelivery) {
-      error =
-          'Finish your current delivery before going offline.';
+      error = 'Finish your current delivery before going offline.';
       notifyListeners();
       return;
     }
@@ -520,7 +542,8 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
           error =
               'Registration rejected${current.rejectionReason == null || current.rejectionReason!.isEmpty ? '' : ': ${current.rejectionReason}'}. Update details and resubmit.';
         } else {
-          error = 'Complete registration and get admin approval before going online.';
+          error =
+              'Complete registration and get admin approval before going online.';
         }
         notifyListeners();
         return;
@@ -530,7 +553,8 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         try {
           profile = await _repo.setPresence(id: current.id, online: false);
         } catch (_) {}
-        error = 'Allow location to go online. Order alerts are sent only while you are online.';
+        error =
+            'Allow location to go online. Order alerts are sent only while you are online.';
         notifyListeners();
         return;
       }
@@ -553,6 +577,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         await _listen();
         _trackLocation();
         await _refreshBoard();
+        await _syncLiveTracking();
       } else {
         _listening = false;
         await _stopLive();
@@ -560,6 +585,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         incoming = null;
         _queue.clear();
         await _refreshActive();
+        await _syncLiveTracking();
       }
     } catch (failure) {
       error = explainError(failure);
@@ -628,6 +654,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
           active = active!.copyWith(pickupOtp: otp);
         }
       }
+      await _syncLiveTracking();
       return null;
     } catch (failure) {
       return explainError(failure);
@@ -800,8 +827,6 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     if (order.status != 'out_for_delivery') {
       return 'Order is not out for delivery yet.';
     }
-    final nearErr = await ensureNearCustomer(order);
-    if (nearErr != null) return nearErr;
     acting = true;
     notifyListeners();
     try {
@@ -812,6 +837,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
         order.copyWith(status: 'delivered', updatedAt: DateTime.now()),
         ...history,
       ];
+      await _syncLiveTracking();
       return null;
     } catch (failure) {
       return explainError(failure);
@@ -840,9 +866,13 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       await _repo.release(order.id, current.id);
       active = null;
       _resetFlowStep();
+      await _syncLiveTracking();
       if (isOnline && isInStoreZone) {
         final returned = order.copyWith(status: 'placed', clearDriver: true);
-        available = [returned, ...available.where((item) => item.id != order.id)];
+        available = [
+          returned,
+          ...available.where((item) => item.id != order.id),
+        ];
       }
       return null;
     } catch (failure) {
@@ -898,6 +928,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && isOnline) {
+      if (incoming != null) {
+        unawaited(OfferAlertService.instance.startForegroundRing());
+      }
       unawaited(_refreshBoard().then((_) => notifyListeners()));
     }
   }
@@ -951,6 +984,7 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     if (active != null) {
       store ??= assignedStore ?? await _repo.fetchStore();
     }
+    await _syncLiveTracking();
     _dropStaleIncoming();
     if (alertNew && _listening && active == null && isInStoreZone) {
       for (final order in available) {
@@ -974,9 +1008,11 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     if (active != null) {
       store ??= assignedStore ?? await _repo.fetchStore();
     }
+    await _syncLiveTracking();
   }
 
   void _dropStaleIncoming() {
+    final previousId = incoming?.id;
     final openIds = available.map((order) => order.id).toSet();
     _queue.removeWhere((order) => !openIds.contains(order.id));
     if (incoming != null && !openIds.contains(incoming!.id)) {
@@ -984,6 +1020,10 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (incoming == null && _queue.isNotEmpty) {
       incoming = _queue.removeAt(0);
+    }
+    if (previousId != null && incoming == null) {
+      unawaited(OfferAlertService.instance.stopForegroundRing());
+      unawaited(OfferAlertService.instance.cancelOfferNotification());
     }
   }
 
@@ -1018,7 +1058,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
                 unawaited(_onNewOrder(updated));
               }
             }
-            unawaited(_refreshBoard(alertNew: true).then((_) => notifyListeners()));
+            unawaited(
+              _refreshBoard(alertNew: true).then((_) => notifyListeners()),
+            );
           },
         )
         .onPostgresChanges(
@@ -1032,7 +1074,9 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
           ),
           callback: (payload) {
             if (payload.newRecord.isEmpty) return;
-            final status = payload.newRecord['status']?.toString().toLowerCase();
+            final status = payload.newRecord['status']
+                ?.toString()
+                .toLowerCase();
             if (status != null && status.isNotEmpty && status != 'pending') {
               return;
             }
@@ -1090,7 +1134,8 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     // Foreground (unlocked / home): big in-app overlay + ringtone.
     // Background / lock screen: loud system notification with Accept / Reject.
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    final inForeground = lifecycle == null ||
+    final inForeground =
+        lifecycle == null ||
         lifecycle == AppLifecycleState.resumed ||
         lifecycle == AppLifecycleState.inactive;
 
@@ -1108,52 +1153,104 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       distanceToCustomerKm: toCustomer,
       tripDistanceKm: trip,
     );
+    await OfferAlertService.instance.startBackgroundRing();
+  }
+
+  bool get _hasActiveTrip {
+    final status = active?.status;
+    return status == 'preparing' || status == 'out_for_delivery';
+  }
+
+  /// Start or stop customer live tracking for the current trip.
+  Future<void> _syncLiveTracking() async {
+    final id = profile?.id;
+    if (id == null || !_hasActiveTrip) {
+      _backgroundTracking = false;
+      await LiveLocationPublisher.stop();
+      if (isOnline && _positionSub == null) _trackLocation();
+      return;
+    }
+    await _ensureDeliveryLocationPermission();
+    await LiveLocationPublisher.start(id);
+    if (!_backgroundTracking || _positionSub == null) {
+      _backgroundTracking = true;
+      _trackLocation();
+    }
+    unawaited(_publishLocationNow());
+  }
+
+  Future<void> _ensureDeliveryLocationPermission() async {
+    final allowed = await _ensureLocation();
+    if (!allowed) return;
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.whileInUse) {
+      await Geolocator.requestPermission();
+    }
+  }
+
+  LocationSettings _locationSettings() {
+    if (defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 8,
+        activityType: ActivityType.automotiveNavigation,
+        pauseLocationUpdatesAutomatically: false,
+        allowBackgroundLocationUpdates: _hasActiveTrip,
+        showBackgroundLocationIndicator: _hasActiveTrip,
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      // Smaller steps → smoother Blinkit-style movement on customer map.
+      distanceFilter: 8,
+    );
   }
 
   void _trackLocation() {
     _positionSub?.cancel();
-    _positionSub = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        // Smaller steps → smoother Blinkit-style movement on customer map.
-        distanceFilter: 8,
-      ),
-    ).listen((pos) async {
-      final wasInZone = isInStoreZone;
-      position = pos;
-      final nowInZone = isInStoreZone;
-      final id = profile?.id;
-      // Auto-detect arrival at customer drop location.
-      if (active != null &&
-          active!.status == 'out_for_delivery' &&
-          !reachedCustomer &&
-          isNearCustomer(active!)) {
-        reachedCustomer = true;
-      }
-      // Keep publishing while online OR while a delivery is in progress.
-      final delivering = active != null &&
-          (active!.status == 'preparing' ||
-              active!.status == 'out_for_delivery');
-      if (id == null || (!isOnline && !delivering)) {
-        notifyListeners();
-        return;
-      }
-      try {
-        await _repo.updateLocation(
-          id: id,
-          latitude: pos.latitude,
-          longitude: pos.longitude,
-        );
-      } catch (_) {}
-      // Entering store zone while online -> immediately pull store orders!
-      if (!wasInZone && nowInZone && isOnline && active == null) {
-        unawaited(_refreshBoard(alertNew: true).then((_) => notifyListeners()));
-      } else if (wasInZone && !nowInZone && active == null) {
-        available = [];
-        incoming = null;
-      }
-      notifyListeners();
-    });
+    _positionSub =
+        Geolocator.getPositionStream(
+          locationSettings: _locationSettings(),
+        ).listen((pos) async {
+          final wasInZone = isInStoreZone;
+          position = pos;
+          final nowInZone = isInStoreZone;
+          final id = profile?.id;
+          // Auto-detect arrival at customer drop location.
+          if (active != null &&
+              active!.status == 'out_for_delivery' &&
+              !reachedCustomer &&
+              isNearCustomer(active!)) {
+            reachedCustomer = true;
+          }
+          // Keep publishing while online OR while a delivery is in progress.
+          final delivering =
+              active != null &&
+              (active!.status == 'preparing' ||
+                  active!.status == 'out_for_delivery');
+          if (id == null || (!isOnline && !delivering)) {
+            notifyListeners();
+            return;
+          }
+          try {
+            await _repo.updateLocation(
+              id: id,
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+            );
+          } catch (_) {}
+          // Entering store zone while online -> immediately pull store orders!
+          if (!wasInZone && nowInZone && isOnline && active == null) {
+            unawaited(
+              _refreshBoard(alertNew: true).then((_) => notifyListeners()),
+            );
+          } else if (wasInZone && !nowInZone && active == null) {
+            available = [];
+            incoming = null;
+          }
+          notifyListeners();
+        });
   }
 
   /// Push current GPS immediately (call when starting delivery).
@@ -1161,7 +1258,8 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     final id = profile?.id;
     if (id == null) return;
     try {
-      final pos = position ??
+      final pos =
+          position ??
           await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
               accuracy: LocationAccuracy.high,
@@ -1204,6 +1302,10 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     await _stopChannel();
     await _positionSub?.cancel();
     _positionSub = null;
+    if (!_hasActiveTrip) {
+      _backgroundTracking = false;
+      await LiveLocationPublisher.stop();
+    }
   }
 
   Future<void> _stopChannel() async {
