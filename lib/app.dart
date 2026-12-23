@@ -9,6 +9,7 @@ import 'package:sheetal_driver_app/screens/auth_screen.dart';
 import 'package:sheetal_driver_app/screens/shell_screen.dart';
 import 'package:sheetal_driver_app/screens/splash_screen.dart';
 import 'package:sheetal_driver_app/screens/verification_status_screen.dart';
+import 'package:sheetal_driver_app/services/location_disclosure.dart';
 import 'package:sheetal_driver_app/state/driver_scope.dart';
 import 'package:sheetal_driver_app/state/driver_session.dart';
 import 'package:sheetal_driver_app/widgets/delivery_loader.dart';
@@ -68,6 +69,7 @@ class _SheetalDriverAppState extends State<SheetalDriverApp> {
     return DriverScope(
       session: widget.session,
       child: MaterialApp(
+        navigatorKey: LocationDisclosure.navigatorKey,
         title: 'Sheetal DeliveryPartner',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
@@ -92,6 +94,7 @@ class _RootScreenState extends State<RootScreen> {
   static const _minSplashDuration = Duration(milliseconds: 1800);
 
   bool _minSplashElapsed = false;
+  bool _disclosureRequested = false;
   Timer? _splashTimer;
 
   @override
@@ -116,21 +119,21 @@ class _RootScreenState extends State<RootScreen> {
     final Widget screen;
     if (session.booting || !_minSplashElapsed) {
       screen = const SplashScreen(key: ValueKey('splash'));
-    } else if (PasswordRecoveryGate.isActive) {
-      // Recovery deep-link creates a temporary session — keep reset UI on top.
-      screen = const AuthScreen(
-        key: ValueKey('auth-reset'),
-        initialMode: AuthMode.resetPassword,
-      );
-    } else if (session.userId == null) {
-      screen = const AuthScreen(key: ValueKey('auth'));
-    } else if (session.profile == null) {
-      screen = const SetupScreen(key: ValueKey('setup'));
-    } else if (!session.profile!.isApproved) {
-      // Block home until admin approves the partner.
-      screen = const VerificationStatusScreen(key: ValueKey('verification'));
+    } else if (!_disclosureRequested) {
+      _disclosureRequested = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(LocationDisclosure.ensureAccepted());
+      });
+      screen = _screenFor(session);
     } else {
-      screen = const ShellScreen(key: ValueKey('shell'));
+      screen = _screenFor(session);
+    }
+
+    if (session.booting || !_minSplashElapsed) {
+      return const AnimatedSwitcher(
+        duration: Duration(milliseconds: 350),
+        child: SplashScreen(key: ValueKey('splash')),
+      );
     }
 
     return AnimatedSwitcher(
@@ -139,6 +142,27 @@ class _RootScreenState extends State<RootScreen> {
       switchOutCurve: Curves.easeIn,
       child: screen,
     );
+  }
+
+  Widget _screenFor(DriverSession session) {
+    if (PasswordRecoveryGate.isActive) {
+      // Recovery deep-link creates a temporary session — keep reset UI on top.
+      return const AuthScreen(
+        key: ValueKey('auth-reset'),
+        initialMode: AuthMode.resetPassword,
+      );
+    }
+    if (session.userId == null) {
+      return const AuthScreen(key: ValueKey('auth'));
+    }
+    if (session.profile == null) {
+      return const SetupScreen(key: ValueKey('setup'));
+    }
+    if (!session.profile!.isApproved) {
+      // Block home until admin approves the partner.
+      return const VerificationStatusScreen(key: ValueKey('verification'));
+    }
+    return const ShellScreen(key: ValueKey('shell'));
   }
 }
 

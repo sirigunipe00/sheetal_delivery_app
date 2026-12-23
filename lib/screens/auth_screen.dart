@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
@@ -380,7 +379,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 top: topPad + 36,
                                 bottom: 18,
                                 child: Image.asset(
-                                  'assets/images/delivery_rider_hero.png',
+                                  'assets/images/delivery_hero.png',
                                   fit: BoxFit.contain,
                                   alignment: Alignment.bottomRight,
                                   filterQuality: FilterQuality.high,

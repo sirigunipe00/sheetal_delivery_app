@@ -12,6 +12,7 @@ import 'package:sheetal_driver_app/models/driver_profile.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/services/driver_repository.dart';
 import 'package:sheetal_driver_app/services/live_location_publisher.dart';
+import 'package:sheetal_driver_app/services/location_disclosure.dart';
 import 'package:sheetal_driver_app/services/offer_alert_service.dart';
 import 'package:sheetal_driver_app/services/push_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -1171,7 +1172,11 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     await _ensureDeliveryLocationPermission();
-    await LiveLocationPublisher.start(id);
+    if (await LocationDisclosure.hasConsent()) {
+      await LiveLocationPublisher.start(id);
+    } else {
+      await LiveLocationPublisher.stop();
+    }
     if (!_backgroundTracking || _positionSub == null) {
       _backgroundTracking = true;
       _trackLocation();
@@ -1182,8 +1187,10 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _ensureDeliveryLocationPermission() async {
     final allowed = await _ensureLocation();
     if (!allowed) return;
+    if (!await LocationDisclosure.hasConsent()) return;
     final permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.whileInUse) {
+      if (!await LocationDisclosure.ensureAccepted()) return;
       await Geolocator.requestPermission();
     }
   }
@@ -1278,6 +1285,10 @@ class DriverSession extends ChangeNotifier with WidgetsBindingObserver {
     final enabled = await Geolocator.isLocationServiceEnabled();
     if (!enabled) return false;
     var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      if (!await LocationDisclosure.ensureAccepted()) return false;
+    }
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
     }

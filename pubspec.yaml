@@ -1,7 +1,7 @@
 name: sheetal_driver_app
 description: "Sheetal delivery partner app."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.0+4
 
 environment:
   sdk: ^3.12.0
@@ -25,6 +25,8 @@ dependencies:
   audioplayers: ^6.8.1
   offer_buzzer:
     path: packages/offer_buzzer
+  package_info_plus: ^10.2.2
+  shared_preferences: ^2.5.3
 
 dev_dependencies:
   flutter_test:

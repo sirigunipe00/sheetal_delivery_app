@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sheetal_driver_app/core/app_colors.dart';
+import 'package:sheetal_driver_app/core/app_update_gate.dart';
 import 'package:sheetal_driver_app/core/app_responsive.dart';
 import 'package:sheetal_driver_app/core/distance_util.dart';
 import 'package:sheetal_driver_app/core/format.dart';
@@ -25,6 +26,14 @@ class _ShellScreenState extends State<ShellScreen> {
   int _index = 0;
   String? _openedDeliveryId;
   DriverSession? _session;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppUpdateGate.check(context);
+    });
+  }
 
   @override
   void didChangeDependencies() {

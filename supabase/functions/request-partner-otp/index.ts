@@ -16,6 +16,11 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 30 * 1000;
 const MAX_PER_HOUR = 5;
 
+// Play Store review login: this approved partner number skips SMS
+// and always uses REVIEW_OTP. Registration still uses a real SMS OTP.
+const REVIEW_PHONE = "7981959875";
+const REVIEW_OTP = "1234";
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -165,39 +170,43 @@ Deno.serve(async (req) => {
       }
     }
 
-    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    const { count: hourCount, error: countErr } = await admin
-      .from("partner_login_otps")
-      .select("id", { count: "exact", head: true })
-      .eq("phone", phone10)
-      .gte("created_at", since);
-    if (countErr) return json({ error: countErr.message }, 500);
-    if ((hourCount ?? 0) >= MAX_PER_HOUR) {
-      return json(
-        { error: "Too many OTP requests. Please try again later." },
-        429,
-      );
-    }
+    const isReviewLogin = purpose === "login" && phone10 === REVIEW_PHONE;
 
-    const { data: latest } = await admin
-      .from("partner_login_otps")
-      .select("created_at")
-      .eq("phone", phone10)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (latest?.created_at) {
-      const age = Date.now() - new Date(latest.created_at).getTime();
-      if (age < RESEND_COOLDOWN_MS) {
-        const waitSec = Math.ceil((RESEND_COOLDOWN_MS - age) / 1000);
+    if (!isReviewLogin) {
+      const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const { count: hourCount, error: countErr } = await admin
+        .from("partner_login_otps")
+        .select("id", { count: "exact", head: true })
+        .eq("phone", phone10)
+        .gte("created_at", since);
+      if (countErr) return json({ error: countErr.message }, 500);
+      if ((hourCount ?? 0) >= MAX_PER_HOUR) {
         return json(
-          { error: `Please wait ${waitSec}s before requesting another OTP.` },
+          { error: "Too many OTP requests. Please try again later." },
           429,
         );
       }
+
+      const { data: latest } = await admin
+        .from("partner_login_otps")
+        .select("created_at")
+        .eq("phone", phone10)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (latest?.created_at) {
+        const age = Date.now() - new Date(latest.created_at).getTime();
+        if (age < RESEND_COOLDOWN_MS) {
+          const waitSec = Math.ceil((RESEND_COOLDOWN_MS - age) / 1000);
+          return json(
+            { error: `Please wait ${waitSec}s before requesting another OTP.` },
+            429,
+          );
+        }
+      }
     }
 
-    const otp = randomOtp4();
+    const otp = isReviewLogin ? REVIEW_OTP : randomOtp4();
     const otpHash = await sha256Hex(`${phone10}:${otp}`);
     const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
 
@@ -209,7 +218,9 @@ Deno.serve(async (req) => {
     });
     if (insertErr) return json({ error: insertErr.message }, 500);
 
-    await sendSms(phone10, otp);
+    if (!isReviewLogin) {
+      await sendSms(phone10, otp);
+    }
 
     return json({
       ok: true,
